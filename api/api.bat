@@ -14,6 +14,10 @@ set winput="%~dp0apifiles\winput.exe"
 set wbox="%~dp0apifiles\wbox.exe"
 set nsudo="%~dp0apifiles\NSudoLC.exe"
 set pecmd="%~dp0apifiles\PECMD.EXE"
+rem Deployment background: x86=Wall.exe, x64=Wall64.exe (override variable "wall" as needed)
+set "wall=%~dp0apifiles\Wall.exe"
+if /i "%PROCESSOR_ARCHITECTURE%"=="AMD64" if exist "%~dp0apifiles\Wall64.exe" set "wall=%~dp0apifiles\Wall64.exe"
+if defined PROCESSOR_ARCHITEW6432 if exist "%~dp0apifiles\Wall64.exe" set "wall=%~dp0apifiles\Wall64.exe"
 set srtool="%~dp0apifiles\srtool.exe"
 set wlan="%~dp0apifiles\WLAN.exe"
 set zip="%~dp0apifiles\7z.exe"
@@ -50,7 +54,7 @@ goto end
 :BeforeDeploy
 title 部署前系统处理（请勿关闭此窗口）
 mkdir "%SystemDrive%\Windows\Setup"
-start "" "%pecmd%" LOAD "%~dp0apifiles\Wall.wcs"
+if exist "%wall%" (start "" "%wall%") else (start "" "%pecmd%" LOAD "%~dp0apifiles\Wall.wcs")
 
 for %%a in (C D E F G H) do (
     move /y "%%a:\zjsoft*.txt" "%SystemDrive%\Windows\Setup"
@@ -421,7 +425,7 @@ goto end
 
 :ToDesktop
 title 桌面环境系统处理（请勿关闭此窗口）
-start "" "%pecmd%" LOAD "%~dp0apifiles\Wall.wcs"
+if exist "%wall%" (start "" "%wall%") else (start "" "%pecmd%" LOAD "%~dp0apifiles\Wall.wcs")
 echo [API]正在进行桌面环境系统处理...>"%systemdrive%\Windows\Setup\wallname.txt"
 echo win8-11系统APPX、WD、WU驱动处理
 if %osver% GEQ 3 (

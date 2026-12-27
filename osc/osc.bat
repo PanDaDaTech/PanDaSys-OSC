@@ -15,6 +15,10 @@ set winput="%~dp0apifiles\winput.exe"
 set wbox="%~dp0apifiles\wbox.exe"
 set nsudo="%~dp0apifiles\NSudoLC.exe"
 set pecmd="%~dp0apifiles\PECMD.exe"
+rem Deployment background: x86=Wall.exe, x64=Wall64.exe (override variable "wall" as needed)
+set "wall=%~dp0apifiles\Wall.exe"
+if /i "%PROCESSOR_ARCHITECTURE%"=="AMD64" if exist "%~dp0apifiles\Wall64.exe" set "wall=%~dp0apifiles\Wall64.exe"
+if defined PROCESSOR_ARCHITEW6432 if exist "%~dp0apifiles\Wall64.exe" set "wall=%~dp0apifiles\Wall64.exe"
 set drvindex="%~dp0apifiles\DrvIndex.exe"
 set srtool="%~dp0apifiles\srtool.exe"
 set wlan="%~dp0apifiles\WLAN.exe"
@@ -78,7 +82,7 @@ if %osver% GEQ 2 (
 )
 
 if not exist "%SystemDrive%\Windows\Setup\Set\pandasysstepapi5.flag" (
-    start "" "%pecmd%" LOAD "%~dp0apifiles\Wall.wcs"
+    if exist "%wall%" (start "" "%wall%") else (start "" "%pecmd%" LOAD "%~dp0apifiles\Wall.wcs")
 )
 
 :copytags

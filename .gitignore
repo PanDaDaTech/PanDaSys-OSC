@@ -9,3 +9,9 @@ osc/runtime/flash.exe
 osc/runtime/MSVCRedist.AIO.exe
 osc/xrkms/KMS_VL_ALL_AIO.cmd
 osc/xrkms/kms.exe
+osc/apifiles/Wall.exe
+osc/apifiles/Wall64.exe
+.deps/
+wall/build/
+wall/dist/
+__pycache__/

@@ -3,6 +3,8 @@ powershell -NoLogo -NoProfile -window minimized -command ""  >nul
 chcp 936 > nul
 title 清理部署残留（第二次进桌面）...
 tasklist | find /i "PECMD.exe" && exit
+tasklist | find /i "Wall.exe" >nul && exit
+tasklist | find /i "Wall64.exe" >nul && exit
 type "%SystemDrive%\Windows\Setup\oscstate.txt" | find /i "successfuldel" || exit
 
 rem if uac is to be enabled, disable desktop and do reboot

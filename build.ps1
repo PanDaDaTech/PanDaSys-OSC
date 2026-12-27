@@ -122,6 +122,48 @@ if (-not $env:GITHUB_WORKFLOW_VERSION) {
     $env:GITHUB_WORKFLOW_VERSION = "2.6.0.0"
 }
 Set-Content -Path "osc\apifiles\Version.txt" -Value $env:GITHUB_WORKFLOW_VERSION
+
+# 下载 Tag 构建发布的原生部署背景成品（Wall），而非在主项目 CI 中重复编译 C++
+$wallReleaseTag = if ($env:PANDASYS_WALL_RELEASE_TAG) { $env:PANDASYS_WALL_RELEASE_TAG } else { 'wall-v1.0.0' }
+Write-Host "Downloading PanDaSys Wall release asset ($wallReleaseTag) ..."
+$wallTempDir = Join-Path $env:TEMP ("pandasys-wall-" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $wallTempDir -Force | Out-Null
+try {
+    $wallZipPath = Join-Path $wallTempDir 'PanDaSys-Wall.zip'
+    $wallShaPath = Join-Path $wallTempDir 'PanDaSys-Wall.zip.sha256'
+    $wallBaseUrl = "https://github.com/PanDaDaTech/PanDaSys-OSC/releases/download/$wallReleaseTag"
+    Invoke-RobustRequest -Uri "$wallBaseUrl/PanDaSys-Wall.zip" -OutFile $wallZipPath
+    Invoke-RobustRequest -Uri "$wallBaseUrl/PanDaSys-Wall.zip.sha256" -OutFile $wallShaPath
+
+    $wallExpectedHash = (Get-Content $wallShaPath -Raw).Trim().ToLowerInvariant()
+    $wallActualHash = (Get-FileHash -Path $wallZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($wallExpectedHash -ne $wallActualHash) {
+        throw "Wall package SHA256 mismatch! Expected: $wallExpectedHash, Actual: $wallActualHash"
+    }
+
+    $wallExtractDir = Join-Path $wallTempDir 'extracted'
+    Expand-Archive -Path $wallZipPath -DestinationPath $wallExtractDir -Force
+    foreach ($wallBin in @('Wall.exe', 'Wall64.exe')) {
+        $srcBin = Join-Path $wallExtractDir $wallBin
+        if (-not (Test-Path $srcBin)) {
+            throw "Wall release package missing $wallBin"
+        }
+        Copy-Item -Path $srcBin -Destination (Join-Path 'osc\apifiles' $wallBin) -Force
+    }
+
+    # 复核下载成品的 PE 子系统版本与 XP 导入表（GitHub Runner 自带 Python）
+    $pythonExe = Get-Command python -ErrorAction SilentlyContinue
+    if ($pythonExe) {
+        & python (Join-Path $PSScriptRoot 'wall\tools\check_pe.py') (Join-Path $PSScriptRoot 'osc\apifiles\Wall.exe') --expect-machine x86
+        if ($LASTEXITCODE -ne 0) { throw "Wall.exe (x86) PE compatibility audit failed." }
+        & python (Join-Path $PSScriptRoot 'wall\tools\check_pe.py') (Join-Path $PSScriptRoot 'osc\apifiles\Wall64.exe') --expect-machine x64
+        if ($LASTEXITCODE -ne 0) { throw "Wall64.exe (x64) PE compatibility audit failed." }
+    }
+}
+finally {
+    Remove-Item -Path $wallTempDir -Recurse -Force -ErrorAction SilentlyContinue
+}
+Write-Host -ForegroundColor Green "PanDaSys Wall ($wallReleaseTag) ready in osc\apifiles."
 & "$nsisDir\makensis.exe" /V4 /DCUSTOM_VERSION=$env:GITHUB_WORKFLOW_VERSION "osc.nsi" || exit 1
 
 $env:GITHUB_WORKFLOW_VERSION | Out-File -FilePath "osc.exe.ver"

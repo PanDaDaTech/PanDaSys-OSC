@@ -1,0 +1,82 @@
+name: Build PanDaSys Wall (Native Background)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'wall-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-wall:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Cache YY-Thunks & VC-LTL
+        uses: actions/cache@v4
+        with:
+          path: .deps
+          key: wall-toolchain-yy1.2.3-ltl5.3.1-v1
+
+      - name: Build Wall (x86 & x64) and audit PE imports
+        shell: pwsh
+        run: |
+          $ver = '1.0.0.0'
+          if ($env:GITHUB_REF_NAME -match '^wall-v(\d+\.\d+\.\d+)(?:\.(\d+))?$') {
+              if ($Matches[4]) { $ver = $Matches[1] + '.' + $Matches[4] } else { $ver = $Matches[1] + '.0' }
+          }
+          Write-Host "Wall build version: $ver"
+          & .\wall\build_wall.ps1 -Version $ver
+
+      - name: Package PanDaSys-Wall.zip and SHA256
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist\pkg | Out-Null
+          Copy-Item -Path wall\build\x86\Wall.exe -Destination dist\pkg\Wall.exe -Force
+          Copy-Item -Path wall\build\x64\Wall64.exe -Destination dist\pkg\Wall64.exe -Force
+          Copy-Item -Path wall\fonts\MiSans-NOTICE.txt -Destination dist\pkg\MiSans-NOTICE.txt -Force
+          Compress-Archive -Path dist\pkg\* -DestinationPath dist\PanDaSys-Wall.zip -Force
+          $hash = (Get-FileHash -Path dist\PanDaSys-Wall.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          $shaFile = Join-Path (Get-Location) 'dist\PanDaSys-Wall.zip.sha256'
+          [System.IO.File]::WriteAllText($shaFile, $hash)
+          Copy-Item -Path wall\dist\Wall_x86.exe -Destination dist\Wall_x86.exe -Force
+          Copy-Item -Path wall\dist\Wall64.exe -Destination dist\Wall64.exe -Force
+          Write-Host "SHA256: $hash"
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: PanDaSys-Wall-Native
+          path: |
+            dist/PanDaSys-Wall.zip
+            dist/PanDaSys-Wall.zip.sha256
+            dist/Wall_x86.exe
+            dist/Wall64.exe
+
+      - name: Publish Wall Release
+        if: startsWith(github.ref, 'refs/tags/wall-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: PanDaSys Wall ${{ github.ref_name }}
+          draft: false
+          prerelease: false
+          make_latest: false
+          generate_release_notes: false
+          token: ${{ secrets.GITHUB_TOKEN }}
+          body: |
+            PanDaSys-OSC 原生部署背景组件（替代原 `Wall.wcs` 的 C++ 实现，独立组件包）。
+
+            01、包含 `Wall.exe`（x86，子系统 5.01）与 `Wall64.exe`（x64，子系统 5.02），通过 YY-Thunks 与 VC-LTL 支持 Windows XP 至 Windows 11；
+            02、修复 Win7 / XP 显卡驱动安装后切换分辨率重启自身导致部署背景消失的问题，改为原位跟随分辨率/DPI 变化；
+            03、内置裁剪版 Noto Sans SC 字体（SIL OFL 1.1，许可见包内 `OFL.txt` 与程序内嵌资源），统一老系统字体；
+            04、主分支 OSC CI 构建时由 `build.ps1` 自动从本 Release 下载 `PanDaSys-Wall.zip` 并校验 SHA-256 后打包。
+          files: |
+            dist/PanDaSys-Wall.zip
+            dist/PanDaSys-Wall.zip.sha256
+            dist/Wall_x86.exe
+            dist/Wall64.exe

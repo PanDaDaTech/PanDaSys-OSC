@@ -1,0 +1,19 @@
+Embedded font: MiSans Medium (subset, family name kept as "MiSans")
+Copyright (c) 2021 Xiaomi Inc. All rights reserved.
+
+1. Source
+   Xiaomi MiSans official font family (https://hyperos.mi.com/font/), free for
+   commercial use. Original face: MiSans-Medium.ttf (fsType = 8 editable embedding).
+
+2. Subset policy (same approach as PanDaPE-Maker scripts/subset_font.py)
+   Only characters actually needed are embedded:
+   - printable ASCII and common Chinese punctuation;
+   - non-ASCII strings in wall/wall.cpp UI literals;
+   - characters from wallname.txt write lines across PanDaSys-OSC scripts.
+   Out-of-subset characters fall back per-line to the system CJK font at runtime.
+
+3. Embedding and modifications
+   Embedded privately in-memory via GDI+ PrivateFontCollection (not installed).
+   Hinting and complex OpenType layout tables removed; usWeightClass normalized
+   to 500 with Regular selection flags (no synthetic bold). Original copyright
+   records retained. See wall/tools/build_font_subset.py to regenerate.
