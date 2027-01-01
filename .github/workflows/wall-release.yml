@@ -39,7 +39,7 @@ jobs:
       # checkout 出来的源文件 mtime 必然晚于恢复的编译产物，cargo 会判定所有依赖变脏。
       # 缓存命中后把产物/指纹 mtime 统一抬到当前时间，cargo 才会判 Fresh 直接复用。
       - name: Refresh restored cargo artifact timestamps
-        if: steps.cargo-cache.outputs.cache-hit == 'true'
+        if: steps.cargo-cache.outputs.cache-matched-key != ''
         shell: pwsh
         run: |
           $now = Get-Date
