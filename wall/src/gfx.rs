@@ -70,7 +70,6 @@ pub struct Palette {
     pub border: Color,
     pub border_hover: Color,
     pub bar_track: Color,
-    pub mica_overlay: Color,
     pub danger: Color,
     pub danger_pressed: Color,
     pub on_accent: Color,
@@ -115,12 +114,6 @@ pub fn palette() -> Palette {
             a: 30.0 / 255.0,
         },
         bar_track: oklch(0.92, 0.0, hue),
-        mica_overlay: Color {
-            r: 250.0 / 255.0,
-            g: 250.0 / 255.0,
-            b: 250.0 / 255.0,
-            a: 190.0 / 255.0,
-        },
         danger: Color {
             r: 196.0 / 255.0,
             g: 43.0 / 255.0,

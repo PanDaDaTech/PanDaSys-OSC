@@ -78,6 +78,15 @@ jobs:
             Set-Content -Path $cmdFile -Value $lines -Encoding ascii
             Write-Host "linker wrapper ready: $linkExe -> $cmdFile"
           }
+          $compatSrc = Join-Path $env:GITHUB_WORKSPACE "wall\tools\winxp_compat.c"
+          $compatDir = Join-Path $env:GITHUB_WORKSPACE "compat-obj"
+          New-Item -ItemType Directory -Force -Path $compatDir | Out-Null
+          foreach ($arch in @("x86", "x64")) {
+            $clExe = Join-Path $msvcRoot "$msvcVer\bin\Hostx64\$arch\cl.exe"
+            if (-not (Test-Path $clExe)) { throw "cl.exe not found at $clExe" }
+            & $clExe /nologo /O2 /GS- /Zl /c "/Fo$compatDir\winxp_compat-$arch.obj" $compatSrc
+            if ($LASTEXITCODE -ne 0) { throw "compiling winxp_compat.c failed for $arch" }
+          }
 
       - name: Build Wall (x64 & x86) with YY-Thunks
         shell: pwsh
@@ -88,6 +97,7 @@ jobs:
           }
           Write-Host "Wall build version: $ver"
           $env:WALL_VERSION = $ver
+          $env:RUSTFLAGS = "-C target-feature=+crt-static"
           $configs = @(
             @{ target = 'x86_64-pc-windows-msvc'; arch = 'x64'; thunks = 'x64'; sub = '5.2' },
             @{ target = 'i686-pc-windows-msvc';   arch = 'x86'; thunks = 'x86'; sub = '5.1' }
@@ -95,6 +105,8 @@ jobs:
           foreach ($cfg in $configs) {
             $env:YY_THUNKS_OBJ = Join-Path $env:GITHUB_WORKSPACE "yy-thunks\objs\$($cfg.thunks)\YY_Thunks_for_WinXP.obj"
             if (-not (Test-Path $env:YY_THUNKS_OBJ)) { throw "missing $env:YY_THUNKS_OBJ" }
+            $env:WALL_COMPAT_OBJ = Join-Path $env:GITHUB_WORKSPACE "compat-obj\winxp_compat-$($cfg.thunks).obj"
+            if (-not (Test-Path $env:WALL_COMPAT_OBJ)) { throw "missing $env:WALL_COMPAT_OBJ" }
             $var = "CARGO_TARGET_" + ($cfg.target.ToUpper() -replace '-', '_') + "_LINKER"
             Set-Item -Path ("Env:" + $var) -Value (Join-Path $env:GITHUB_WORKSPACE "thunks-linker\link-$($cfg.thunks).cmd")
             cargo clean -p pandasys-wall --release --manifest-path wall\Cargo.toml --target $cfg.target

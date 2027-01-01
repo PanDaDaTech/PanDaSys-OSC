@@ -27,13 +27,17 @@ def main() -> int:
 
     real_link = sys.argv[1]
     args = sys.argv[2:]
-    obj = os.environ.get("YY_THUNKS_OBJ", "").strip()
+    extras = []
+    for key in ("YY_THUNKS_OBJ", "WALL_COMPAT_OBJ"):
+        path = os.environ.get(key, "").strip()
+        if path:
+            extras.append(path)
 
     cmd = [real_link]
-    if obj:
-        target = norm(obj)
-        rest = [a for a in args if norm(a.strip('"')) != target]
-        cmd.append(obj)
+    if extras:
+        wanted = {norm(p) for p in extras}
+        rest = [a for a in args if norm(a.strip('"')) not in wanted]
+        cmd.extend(extras)
         cmd.extend(rest)
     else:
         cmd.extend(args)

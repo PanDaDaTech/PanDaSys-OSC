@@ -95,6 +95,7 @@ POST_XP_IMPORTS = {
     "SHCreateStreamOnFileEx",
     "PathCombineW",
     "StrCpyW",
+    "SHCreateDataObject",
     # DPI (Win8.1+/Win10+)
     "SetProcessDPIAware",
     "SetProcessDpiAwareness",

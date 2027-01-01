@@ -46,7 +46,6 @@ const EVENT_EXIT: &str = "Local\\PanDaSysOSC.Wall.Exit.v1";
 /// Design tokens in DIP (logical pixels at 100%); multiplied by `--ui-scale`.
 mod dip {
     pub const PAD_OUTER: f32 = 24.0;
-    pub const GAP_SECTION: f32 = 24.0;
     pub const GAP_INLINE: f32 = 16.0;
 
     pub const TITLE_TOP: f32 = 48.0;
@@ -1005,7 +1004,7 @@ impl WallApp {
         ui.request_repaint_after(Duration::from_millis(if animating { 32 } else { 110 }));
     }
 
-    fn ui_mini(&mut self, ui: &mut Ui<'_>, _dt: f32) {
+    fn ui_mini(&mut self, ui: &mut Ui<'_>, now: Instant, _dt: f32) {
         let (w, h) = ui.window_size();
         if w <= 1.0 || h <= 1.0 {
             return;
@@ -1015,7 +1014,10 @@ impl WallApp {
                 self.mini_hwnd = w32.hwnd.get() as isize;
             }
         }
-        self.place_mini();
+        if now.duration_since(self.last_place_poll) >= Duration::from_millis(900) {
+            self.last_place_poll = now;
+            self.place_mini();
+        }
         let mut resp: Option<cpui::Response> = None;
         ui.stack().w_fill().h_fill().children(|ui| {
             resp = Some(
@@ -1338,7 +1340,7 @@ impl cpui::App for WallApp {
         self.last_frame = now;
         self.poll(now);
         if ui.window() == mini_window() {
-            self.ui_mini(ui, dt);
+            self.ui_mini(ui, now, dt);
         } else {
             self.ui_main(ui, dt);
         }

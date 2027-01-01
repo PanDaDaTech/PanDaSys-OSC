@@ -29,6 +29,11 @@ const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?
       <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2,PerMonitor</dpiAwareness>
     </windowsSettings>
   </application>
+  <dependency>
+    <dependentAssembly>
+      <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
+    </dependentAssembly>
+  </dependency>
 </assembly>
 "#;
 
@@ -71,9 +76,9 @@ fn main() {
          PRODUCTVERSION {ver_nums}\n\
          FILEFLAGSMASK 0x3fL\n\
          FILEFLAGS 0x0L\n\
-         FILEOS VOS_NT_WINDOWS32\n\
-         FILETYPE VFT_APP\n\
-         FILESUBTYPE VFT2_UNKNOWN\n\
+         FILEOS 0x40004L\n\
+         FILETYPE 0x1L\n\
+         FILESUBTYPE 0x0L\n\
          BEGIN\n\
              BLOCK \"StringFileInfo\"\n\
              BEGIN\n\
