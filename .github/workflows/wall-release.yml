@@ -138,6 +138,26 @@ jobs:
             Get-Content "link-args-last.txt" | Select-Object -First 4
           }
 
+      - name: Diagnose x86 imported symbols
+        if: failure()
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (-not (Test-Path $vswhere)) { $vswhere = Join-Path $env:ProgramFiles "Microsoft Visual Studio\Installer\vswhere.exe" }
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $msvcVer = Get-ChildItem (Join-Path $vsPath "VC\Tools\MSVC") | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1 -ExpandProperty Name
+          $dumpbin = Join-Path $vsPath "VC\Tools\MSVC\$msvcVer\bin\Hostx64\x86\dumpbin.exe"
+          Write-Host "=== exported symbols in winxp_iats-x86.obj ==="
+          & $dumpbin /nologo /symbols compat-obj\winxp_iats-x86.obj | Select-String -Pattern 'External' | ForEach-Object { $_.Line.Trim() }
+          Write-Host "=== undefined references matching shims ==="
+          $deps = "wall\target\i686-pc-windows-msvc\release\deps"
+          Get-ChildItem $deps -Recurse -Include *.rlib,*.o | ForEach-Object {
+            $name = $_.Name
+            $lines = & $dumpbin /nologo /symbols $_.FullName 2>$null | Select-String -Pattern 'CoTaskMem|SHCreateDataObject|SHQueryValueExW|FlsAlloc|RegGetValueW|SetThreadStackGuarantee' | Where-Object { $_.Line -match 'UNDEF|External' }
+            foreach ($l in $lines) { Write-Host ("{0}: {1}" -f $name, $l.Line.Trim()) }
+          }
+
       - name: Package PanDaSys-Wall.zip and SHA256
         shell: pwsh
         run: |
