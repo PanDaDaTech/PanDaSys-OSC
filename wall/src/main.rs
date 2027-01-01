@@ -78,21 +78,23 @@ mod dip {
     pub const SYS_BLOCK_H: f32 = 52.0;
     pub const SYS_CARD_H: f32 = CARD_PAD * 2.0 + SYS_BLOCK_H * 2.0 + MODULE_GAP;
 
+    // Compact "about" bar in the spirit of the original single-line Wall footer: a 32px
+    // pill that unfolds into a tight 400px card, one step below the sysinfo card.
     pub const ABOUT_BOTTOM_MARGIN: f32 = 24.0;
-    pub const ABOUT_COLLAPSED_H: f32 = 40.0;
-    pub const ABOUT_EXPANDED_W: f32 = 560.0;
-    pub const ABOUT_PAD_X: f32 = 24.0;
-    pub const ABOUT_HEAD_H: f32 = 40.0;
-    pub const ABOUT_BODY_GAP: f32 = 16.0;
-    pub const ABOUT_ROW_H: f32 = 24.0;
-    pub const ABOUT_ROW_GAP: f32 = 8.0;
-    pub const ABOUT_BOTTOM_PAD: f32 = 24.0;
-    pub const ABOUT_ICON: f32 = 20.0;
-    pub const ABOUT_CHEVRON: f32 = 14.0;
-    pub const ABOUT_KEY_W: f32 = 72.0;
-    pub const ABOUT_KEY_GAP: f32 = 12.0;
+    pub const ABOUT_COLLAPSED_H: f32 = 32.0;
+    pub const ABOUT_EXPANDED_W: f32 = 400.0;
+    pub const ABOUT_PAD_X: f32 = 16.0;
+    pub const ABOUT_HEAD_H: f32 = 32.0;
+    pub const ABOUT_BODY_GAP: f32 = 8.0;
+    pub const ABOUT_ROW_H: f32 = 20.0;
+    pub const ABOUT_ROW_GAP: f32 = 4.0;
+    pub const ABOUT_BOTTOM_PAD: f32 = 16.0;
+    pub const ABOUT_ICON: f32 = 16.0;
+    pub const ABOUT_CHEVRON: f32 = 12.0;
+    pub const ABOUT_KEY_W: f32 = 56.0;
+    pub const ABOUT_KEY_GAP: f32 = 8.0;
     /// Below this side-space the about card stacks above the system card instead of squeezing.
-    pub const ABOUT_MIN_SIDE: f32 = 280.0;
+    pub const ABOUT_MIN_SIDE: f32 = 320.0;
 
     pub const MINI_W: f32 = 336.0;
     pub const MINI_H: f32 = 64.0;
@@ -860,11 +862,15 @@ impl WallApp {
             (self.about_name_w, self.about_ver_w)
         } else {
             (
-                s(86.0),
-                if self.osc_ver.is_empty() { 0.0 } else { s(34.0) },
+                s(80.0),
+                if self.osc_ver.is_empty() { 0.0 } else { s(32.0) },
             )
         };
-        let ver_gap = if self.osc_ver.is_empty() { 0.0 } else { s(8.0) };
+        let ver_gap = if self.osc_ver.is_empty() {
+            0.0
+        } else {
+            s(dip::ICON_GAP)
+        };
         let collapsed_w = s(dip::ABOUT_PAD_X) * 2.0
             + s(dip::ABOUT_ICON)
             + s(dip::ICON_GAP)
@@ -1320,8 +1326,8 @@ impl WallApp {
         let chev_w = s(dip::ABOUT_CHEVRON);
         let chev_cx = r - pad_x - chev_w * 0.5;
         let avail = ((chev_cx - chev_w * 0.5 - s(dip::CHEV_GAP)) - text_x).max(0.0);
-        let f_name = Font::ui(s(13.0));
-        let f_ver = gfx::tab(s(13.0));
+        let f_name = Font::ui(s(12.0));
+        let f_ver = gfx::tab(s(12.0));
         let name = "PanDaSys-OSC";
         let ver: &str = self.osc_ver.as_str();
         let name_w = gfx::measure(frame, f_name, name);
@@ -1334,7 +1340,11 @@ impl WallApp {
         self.about_ver_w = ver_w;
         self.about_measured = true;
 
-        let gap_v = if ver.is_empty() { 0.0 } else { s(8.0) };
+        let gap_v = if ver.is_empty() {
+            0.0
+        } else {
+            s(dip::ICON_GAP)
+        };
         if !ver.is_empty() && name_w + gap_v + ver_w <= avail + 1.0 {
             gfx::text_ink_center(frame, f_name, head_cy, text_x, name, pal.title, clip);
             gfx::text_ink_center(
@@ -1369,14 +1379,14 @@ impl WallApp {
 
         let alpha = ((p - 0.30) / 0.70).clamp(0.0, 1.0);
         if alpha > 0.01 {
-            let rise = (1.0 - alpha) * s(8.0);
+            let rise = (1.0 - alpha) * s(4.0);
             let body_top = tp + s(dip::ABOUT_HEAD_H) + s(dip::ABOUT_BODY_GAP) + rise;
             let row_h = s(dip::ABOUT_ROW_H);
             let row_gap = s(dip::ABOUT_ROW_GAP);
             let key_w = s(dip::ABOUT_KEY_W);
             let body_pad = s(dip::ABOUT_PAD_X);
-            let f_key = gfx::tab(s(12.0));
-            let f_val = gfx::tab(s(13.0));
+            let f_key = Font::ui(s(11.0));
+            let f_val = gfx::tab(s(12.0));
             let key_col = gfx::with_alpha(pal.detail, alpha);
             let val_col = gfx::with_alpha(pal.title, alpha);
             for (i, (key, value)) in self.about_rows.iter().enumerate() {
@@ -1543,6 +1553,136 @@ impl cpui::App for WallApp {
 // Static system info
 // ---------------------------------------------------------------------------
 
+/// Windows product family name derived from the kernel version, matching the
+/// release-health table (10.0.22000+ is Windows 11 even though ProductName still says 10).
+fn windows_base_name(major: u32, minor: u32, build: u32, product: &str) -> String {
+    if product.starts_with("Windows Server") {
+        return product.to_string();
+    }
+    let by_build = if build >= 22000 {
+        Some("Windows 11")
+    } else if major == 10 {
+        Some("Windows 10")
+    } else if major == 6 && minor == 3 {
+        Some("Windows 8.1")
+    } else if major == 6 && minor == 2 {
+        Some("Windows 8")
+    } else if major == 6 && minor == 1 {
+        Some("Windows 7")
+    } else if major == 6 && minor == 0 {
+        Some("Windows Vista")
+    } else if major == 5 && minor >= 1 {
+        Some("Windows XP")
+    } else {
+        None
+    };
+    match by_build {
+        Some(name) => name.to_string(),
+        None if product.is_empty() => "Windows".to_string(),
+        None => product.to_string(),
+    }
+}
+
+/// LTSB releases were 1507 (10240) / 1607 (14393); the same EditionID (`EnterpriseS`)
+/// was reused for LTSC from 1809 (17763) onward, so build number plus the product
+/// name decide which label applies.
+fn is_ltsb(build: u32, product: &str) -> bool {
+    build < 17763 || product.to_ascii_lowercase().contains("ltsb")
+}
+
+/// Localised edition name from `HKLM\...\CurrentVersion\EditionID`.
+/// Win10/11 table follows learn.microsoft.com/windows/release-health/supported-versions-windows-client;
+/// Win7 editions use the classic Starter / Home / Professional / Enterprise / Ultimate names.
+fn windows_edition_name(
+    major: u32,
+    minor: u32,
+    build: u32,
+    edition_id: &str,
+    product: &str,
+) -> Option<&'static str> {
+    let id = edition_id.trim();
+    if id.is_empty() {
+        return None;
+    }
+    if major == 10 || build >= 22000 {
+        return match id {
+            "CoreCountrySpecific" => Some("家庭中文版"),
+            "Core" => Some("家庭版"),
+            "CoreSingleLanguage" => Some("家庭单语言版"),
+            "Professional" => Some("专业版"),
+            "ProfessionalWorkstation" => Some("专业工作站版"),
+            "Education" => Some("教育版"),
+            "Enterprise" => Some("企业版"),
+            "IoTEnterprise" => Some("IoT企业版"),
+            "EnterpriseG" => Some("企业版G"),
+            "EnterpriseS" | "EnterpriseSN" => Some(if is_ltsb(build, product) {
+                "企业版 LTSB"
+            } else {
+                "企业版 LTSC"
+            }),
+            "IoTEnterpriseS" | "IoTEnterpriseSN" => Some(if is_ltsb(build, product) {
+                "IoT企业版 LTSB"
+            } else {
+                "IoT企业版 LTSC"
+            }),
+            _ => None,
+        };
+    }
+    if major == 6 && minor == 1 {
+        return match id {
+            "Starter" => Some("初级版"),
+            "HomeBasic" => Some("家庭普通版"),
+            "HomePremium" => Some("家庭高级版"),
+            "Professional" => Some("专业版"),
+            "Enterprise" => Some("企业版"),
+            "Ultimate" => Some("旗舰版"),
+            _ => None,
+        };
+    }
+    if major == 6 && (minor == 2 || minor == 3) {
+        return match id {
+            "CoreCountrySpecific" => Some("家庭中文版"),
+            "Core" => Some("家庭版"),
+            "CoreSingleLanguage" => Some("家庭单语言版"),
+            "Professional" => Some("专业版"),
+            "Enterprise" => Some("企业版"),
+            "Education" => Some("教育版"),
+            _ => None,
+        };
+    }
+    None
+}
+
+/// Builds the "系统版本" line, e.g. `Windows 11 专业版 25H2` or `Windows 7 旗舰版 Service Pack 1`.
+fn compose_os_version(
+    major: u32,
+    minor: u32,
+    build: u32,
+    product: &str,
+    edition_id: &str,
+    display: &str,
+) -> String {
+    let base = windows_base_name(major, minor, build, product);
+    let mut out = match windows_edition_name(major, minor, build, edition_id, product) {
+        Some(edition) if !base.starts_with("Windows Server") => format!("{} {}", base, edition),
+        _ => {
+            // Unknown EditionID: keep the registry ProductName, still fixing the Win11 label.
+            if build >= 22000 && product.starts_with("Windows 10") {
+                format!("Windows 11{}", &product[10..])
+            } else if product.is_empty() {
+                base
+            } else {
+                product.to_string()
+            }
+        }
+    };
+    if !display.is_empty() {
+        out.push(' ');
+        out.push_str(display);
+    }
+    out
+}
+
 fn collect_static_info() -> (String, String, String) {
     let wow = if win::is_64bit_os() { win::KEY_WOW64_64KEY } else { 0 };
     let mut cpu = win::read_reg_string(
@@ -1560,11 +1700,10 @@ fn collect_static_info() -> (String, String, String) {
 
     let (major, minor, build) = win::os_version();
     let cv = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion";
-    let mut product = win::read_reg_string(win::hk_local_machine(), cv, "ProductName", wow)
-        .unwrap_or_else(|| "Windows".to_string());
-    if build >= 22000 && product.starts_with("Windows 10") {
-        product = format!("Windows 11{}", &product[10..]);
-    }
+    let product = win::read_reg_string(win::hk_local_machine(), cv, "ProductName", wow)
+        .unwrap_or_default();
+    let edition_id = win::read_reg_string(win::hk_local_machine(), cv, "EditionID", wow)
+        .unwrap_or_default();
     let mut disp = win::read_reg_string(win::hk_local_machine(), cv, "DisplayVersion", wow)
         .unwrap_or_default();
     if disp.is_empty() {
@@ -1583,11 +1722,7 @@ fn collect_static_info() -> (String, String, String) {
     };
     let arch = if cfg!(target_arch = "x86_64") { "x64" } else { "x86" };
     let build_full = format!("{} {}", ver_num, arch);
-    let product_short = if disp.is_empty() {
-        product
-    } else {
-        format!("{} {}", product, disp)
-    };
+    let product_short = compose_os_version(major, minor, build, &product, &edition_id, &disp);
     (cpu, product_short, build_full)
 }
 
