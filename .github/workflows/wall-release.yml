@@ -26,6 +26,7 @@ jobs:
 
       - name: Cache Rust build
         uses: actions/cache@v4
+        id: cargo-cache
         with:
           path: |
             wall/target
@@ -34,6 +35,19 @@ jobs:
           # 随依赖清单/构建脚本内容更新；restore-keys 保证任一历史缓存都能兜底命中
           key: wall-rs-${{ runner.os }}-${{ hashFiles('wall/Cargo.toml', 'wall/build.rs', 'wall/.cargo/config.toml') }}
           restore-keys: wall-rs-${{ runner.os }}-
+
+      # checkout 出来的源文件 mtime 必然晚于恢复的编译产物，cargo 会判定所有依赖变脏。
+      # 缓存命中后把产物/指纹 mtime 统一抬到当前时间，cargo 才会判 Fresh 直接复用。
+      - name: Refresh restored cargo artifact timestamps
+        if: steps.cargo-cache.outputs.cache-hit == 'true'
+        shell: pwsh
+        run: |
+          $now = Get-Date
+          $count = 0
+          Get-ChildItem wall\target -Recurse -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '\\(deps|\.fingerprint|build)\\' } |
+            ForEach-Object { $_.LastWriteTime = $now; $count++ }
+          Write-Host "Refreshed mtime on $count cargo artifacts"
 
       - name: Cache YY-Thunks objects
         uses: actions/cache@v4
