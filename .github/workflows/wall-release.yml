@@ -118,6 +118,8 @@ jobs:
             $env:WALL_IAT_OBJ = Join-Path $env:GITHUB_WORKSPACE "compat-obj\winxp_iats-$($cfg.thunks).obj"
             if (-not (Test-Path $env:WALL_IAT_OBJ)) { throw "missing $env:WALL_IAT_OBJ" }
             $var = "CARGO_TARGET_" + ($cfg.target.ToUpper() -replace '-', '_') + "_LINKER"
+            $other = if ($cfg.thunks -eq "x64") { "CARGO_TARGET_I686_PC_WINDOWS_MSVC_LINKER" } else { "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER" }
+            Remove-Item -Path ("Env:" + $other) -ErrorAction SilentlyContinue
             Set-Item -Path ("Env:" + $var) -Value (Join-Path $env:GITHUB_WORKSPACE "thunks-linker\link-$($cfg.thunks).cmd")
             cargo clean -p pandasys-wall --release --manifest-path wall\Cargo.toml --target $cfg.target
             Write-Host "=== Building $($cfg.target) ==="
