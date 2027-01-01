@@ -57,6 +57,12 @@ mod dip {
 
     pub const TITLE_TOP: f32 = 48.0;
     pub const TITLE_SUB_GAP: f32 = 8.0;
+    pub const HEAD_H: f32 = 104.0;
+    pub const HEAD_BADGE: f32 = 40.0;
+    pub const HEAD_GAP: f32 = 16.0;
+    pub const HEAD_TAG_H: f32 = 22.0;
+    pub const HEAD_TAG_PAD_X: f32 = 8.0;
+    pub const HEAD_TAG_GAP: f32 = 8.0;
 
     pub const BTN_SIZE: f32 = 40.0;
     pub const BTN_GAP: f32 = 8.0;
@@ -204,6 +210,24 @@ fn lerp_f(a: f32, b: f32, t: f32) -> f32 {
 
 fn collapse_spaces(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Splits a deployment status such as `[API] 正在应用万能驱动...` into an optional
+/// bracket tag (`API`) and the message body. Leaves other text untouched.
+fn split_status_tag(status: &str) -> (Option<&str>, &str) {
+    if let Some(rest) = status.strip_prefix('[') {
+        if let Some(end) = rest.find(']') {
+            let tag = &rest[..end];
+            let msg = rest[end + 1..].trim_start();
+            if (1..=6).contains(&tag.len())
+                && tag.bytes().all(|b| b.is_ascii_alphanumeric())
+                && !msg.is_empty()
+            {
+                return (Some(tag), msg);
+            }
+        }
+    }
+    (None, status)
 }
 
 // ---------------------------------------------------------------------------
@@ -919,7 +943,7 @@ impl WallApp {
         let k = self.cfg.ui_scale;
         let pad = dip::PAD_OUTER * k;
         let head_w = (w - 2.0 * pad).max(0.0);
-        let head_h = 96.0 * k;
+        let head_h = dip::HEAD_H * k;
         let sys_w = (dip::CARD_W * k).min(w - 2.0 * pad).max(0.0);
         let sys_h = dip::SYS_CARD_H * k;
         let about = self.about_rect(w, h);
@@ -1132,16 +1156,77 @@ impl WallApp {
     }
 
     fn paint_head(&mut self, frame: &mut Frame<'_>, rect: Rect, k: f32) {
+        let s = |v: f32| v * k;
         let clip = rect;
-        let f_head = Font::ui(28.0 * k);
-        let f_sub = Font::ui(15.0 * k);
-        let heading = gfx::fit_text(frame, f_head, &self.heading, rect.w);
-        gfx::text_ink_top(frame, f_head, rect.x, rect.y, &heading, self.pal.title, clip);
-        let head_bottom = rect.y + gfx::ink_h(frame, f_head);
-        if !self.status.is_empty() && self.status != self.heading {
-            let sub = gfx::fit_text(frame, f_sub, &self.status, rect.w);
-            let top = head_bottom + dip::TITLE_SUB_GAP * k;
-            gfx::text_ink_top(frame, f_sub, rect.x, top, &sub, self.pal.detail, clip);
+        let pal = self.pal;
+
+        // PanDaPE-style header: status ring badge on the left, heading + status stack on the
+        // right, vertically centred as one row (de-ai: 26/14 hierarchy, tag pill for [API]).
+        let badge = s(dip::HEAD_BADGE);
+        let gap = s(dip::HEAD_GAP);
+        let text_x = rect.x + badge + gap;
+        let text_w = (rect.w - badge - gap).max(0.0);
+
+        let f_head = Font::ui(s(26.0));
+        let f_sub = Font::ui(s(14.0));
+        let f_tag = gfx::tab(s(11.0));
+        let heading = gfx::fit_text(frame, f_head, &self.heading, text_w);
+        let title_ink = gfx::ink_h(frame, f_head);
+        let (tag, msg) = split_status_tag(&self.status);
+        let has_sub = !self.status.is_empty() && self.status != self.heading;
+        let gap_sub = s(dip::TITLE_SUB_GAP);
+        let sub_ink = if has_sub { gfx::ink_h(frame, f_sub) } else { 0.0 };
+        let block_h = title_ink + if has_sub { gap_sub + sub_ink } else { 0.0 };
+        let row_h = badge.max(block_h);
+        let block_top = rect.y + (row_h - block_h) * 0.5;
+        let cy = rect.y + row_h * 0.5;
+
+        frame.rounded(
+            Rect::new(rect.x, cy - badge * 0.5, badge, badge),
+            badge * 0.5,
+            pal.chip_bg,
+        );
+        gfx::draw_progress_ring(
+            frame,
+            rect.x + badge * 0.5,
+            cy,
+            s(8.5),
+            (2.0 * k).max(1.8),
+            100.0,
+            270.0,
+            pal.bar_track,
+            pal.primary,
+            clip,
+        );
+
+        gfx::text_ink_top(frame, f_head, text_x, block_top, &heading, pal.title, clip);
+
+        if has_sub {
+            let sub_cy = block_top + title_ink + gap_sub + sub_ink * 0.5;
+            let mut mx = text_x;
+            if let Some(tag) = tag {
+                let pad_x = s(dip::HEAD_TAG_PAD_X);
+                let pill_w = gfx::measure(frame, f_tag, tag) + pad_x * 2.0;
+                let pill_h = s(dip::HEAD_TAG_H);
+                frame.rounded(
+                    Rect::new(mx, sub_cy - pill_h * 0.5, pill_w, pill_h),
+                    s(6.0),
+                    pal.primary_soft,
+                );
+                gfx::text_ink_center(
+                    frame,
+                    f_tag,
+                    sub_cy,
+                    mx + pad_x,
+                    tag,
+                    pal.primary,
+                    clip,
+                );
+                mx += pill_w + s(dip::HEAD_TAG_GAP);
+            }
+            let rem = (text_x + text_w - mx).max(0.0);
+            let sub = gfx::fit_text(frame, f_sub, msg, rem);
+            gfx::text_ink_center(frame, f_sub, sub_cy, mx, &sub, pal.detail, clip);
         }
     }
 

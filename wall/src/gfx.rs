@@ -338,6 +338,38 @@ pub fn draw_chevron(frame: &mut Frame, cx: f32, cy: f32, sz: f32, angle_deg: f32
     line_seg(frame, p1, p2, width, col, clip);
 }
 
+/// Circular progress ring: neutral track + an accent arc (degrees clockwise from 3 o'clock).
+/// `start_deg` / `sweep_deg` follow screen coordinates (y down), e.g. 100 / 270 leaves the
+/// gap at the upper right like PanDaPE-Maker's in-progress step marker.
+pub fn draw_progress_ring(
+    frame: &mut Frame,
+    cx: f32,
+    cy: f32,
+    radius: f32,
+    width: f32,
+    start_deg: f32,
+    sweep_deg: f32,
+    track: Color,
+    accent: Color,
+    clip: Rect,
+) {
+    if radius <= 0.0 || width <= 0.0 {
+        return;
+    }
+    let ring = Rect::new(cx - radius, cy - radius, radius * 2.0, radius * 2.0);
+    frame.stroke_rounded(ring, radius, stroke(width), track, clip);
+    let steps = ((sweep_deg.abs() / 12.0).ceil() as usize).max(2);
+    let mut prev: Option<(f32, f32)> = None;
+    for i in 0..=steps {
+        let angle = (start_deg + sweep_deg * i as f32 / steps as f32).to_radians();
+        let point = (cx + radius * angle.cos(), cy + radius * angle.sin());
+        if let Some(last) = prev {
+            line_seg(frame, last, point, width, accent, clip);
+        }
+        prev = Some(point);
+    }
+}
+
 pub fn draw_progress(frame: &mut Frame, x: f32, y: f32, w: f32, h: f32, percent: i32, pal: &Palette, clip: Rect) {
     if w <= 0.5 || h <= 0.5 {
         return;

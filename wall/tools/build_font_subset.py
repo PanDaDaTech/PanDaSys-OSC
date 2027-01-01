@@ -3,17 +3,19 @@
 
 Same approach as PanDaPE-Maker's scripts/subset_font.py:
   1. Printable ASCII 0x20..0x7E + common Chinese punctuation (EXTRA_CHARS);
-  2. Every non-ASCII character in wall/wall.cpp (all hardcoded UI strings);
+  2. Every non-ASCII character in wall/src/**/*.rs (all hardcoded UI strings of the
+     Rust + CPUI build, mirroring PanDaPE-Maker which scans every .rs under crates/);
   3. Every non-ASCII character on lines writing to wallname.txt in PanDaSys-OSC
      scripts (*.bat / *.cmd / *.ps1 / *.wcs), so all deployment status strings
      produced by api.bat / osc.bat / runtime.bat etc. are embedded.
 
-Characters outside the subset fall back to the system CJK font per line in C++
-(see font_ranges.h), so third-party strings never render as tofu boxes.
-
-Usage:
+When new UI text introduces characters that are not yet in the subset, re-run this
+script against the full MiSans font:
     python wall/tools/build_font_subset.py --source path/to/MiSans-Medium.ttf
     python wall/tools/build_font_subset.py   # pulls full MiSans from local PanDaPE-Maker git history
+
+Characters missing from the embedded subset fall back to the system CJK font per
+line in C++ (see font_ranges.h), so third-party strings never render as tofu boxes.
 """
 
 from __future__ import annotations
@@ -34,9 +36,13 @@ WALL_DIR = Path(__file__).resolve().parent.parent
 REPO_ROOT = WALL_DIR.parent
 
 
-def collect_wall_cpp_chars() -> set[str]:
-    text = (WALL_DIR / "wall.cpp").read_text(encoding="utf-8")
-    return {ch for ch in text if ord(ch) > 0x7F and ch not in "\r\n\t\ufeff"}
+def collect_rust_chars() -> set[str]:
+    chars: set[str] = set()
+    for path in (WALL_DIR / "src").rglob("*.rs"):
+        for ch in path.read_text(encoding="utf-8"):
+            if ord(ch) > 0x7F and ch not in "\r\n\t\ufeff":
+                chars.add(ch)
+    return chars
 
 
 def collect_wallname_script_chars() -> set[str]:
@@ -70,7 +76,7 @@ def build_charset() -> set[int]:
     cps = set(range(0x20, 0x7F))
     cps.update(ord(ch) for ch in EXTRA_CHARS)
     cps.update(ord(ch) for ch in "×÷°±％…—·【】［］～√≤≥→←↑↓●○◆•")
-    cps.update(ord(ch) for ch in collect_wall_cpp_chars())
+    cps.update(ord(ch) for ch in collect_rust_chars())
     cps.update(ord(ch) for ch in collect_wallname_script_chars())
     return {cp for cp in cps if 0 <= cp <= 0xFFFF}
 
