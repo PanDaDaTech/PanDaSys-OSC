@@ -28,7 +28,7 @@ def main() -> int:
     real_link = sys.argv[1]
     args = sys.argv[2:]
     extras = []
-    for key in ("YY_THUNKS_OBJ", "WALL_COMPAT_OBJ"):
+    for key in ("YY_THUNKS_OBJ", "WALL_COMPAT_OBJ", "WALL_IAT_OBJ"):
         path = os.environ.get(key, "").strip()
         if path:
             extras.append(path)

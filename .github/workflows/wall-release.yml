@@ -87,6 +87,14 @@ jobs:
             & $clExe /nologo /O2 /GS- /Zl /c "/Fo$compatDir\winxp_compat-$arch.obj" $compatSrc
             if ($LASTEXITCODE -ne 0) { throw "compiling winxp_compat.c failed for $arch" }
           }
+          $ml64 = Join-Path $msvcRoot "$msvcVer\bin\Hostx64\x64\ml64.exe"
+          $ml86 = Join-Path $msvcRoot "$msvcVer\bin\Hostx64\x86\ml.exe"
+          if (-not (Test-Path $ml64)) { throw "ml64.exe not found at $ml64" }
+          if (-not (Test-Path $ml86)) { throw "ml.exe not found at $ml86" }
+          & $ml64 /nologo /c "/Fo$compatDir\winxp_iats-x64.obj" (Join-Path $env:GITHUB_WORKSPACE "wall\tools\winxp_iats_x64.asm")
+          if ($LASTEXITCODE -ne 0) { throw "assembling winxp_iats_x64.asm failed" }
+          & $ml86 /nologo /c "/Fo$compatDir\winxp_iats-x86.obj" (Join-Path $env:GITHUB_WORKSPACE "wall\tools\winxp_iats_x86.asm")
+          if ($LASTEXITCODE -ne 0) { throw "assembling winxp_iats_x86.asm failed" }
 
       - name: Build Wall (x64 & x86) with YY-Thunks
         shell: pwsh
@@ -107,6 +115,8 @@ jobs:
             if (-not (Test-Path $env:YY_THUNKS_OBJ)) { throw "missing $env:YY_THUNKS_OBJ" }
             $env:WALL_COMPAT_OBJ = Join-Path $env:GITHUB_WORKSPACE "compat-obj\winxp_compat-$($cfg.thunks).obj"
             if (-not (Test-Path $env:WALL_COMPAT_OBJ)) { throw "missing $env:WALL_COMPAT_OBJ" }
+            $env:WALL_IAT_OBJ = Join-Path $env:GITHUB_WORKSPACE "compat-obj\winxp_iats-$($cfg.thunks).obj"
+            if (-not (Test-Path $env:WALL_IAT_OBJ)) { throw "missing $env:WALL_IAT_OBJ" }
             $var = "CARGO_TARGET_" + ($cfg.target.ToUpper() -replace '-', '_') + "_LINKER"
             Set-Item -Path ("Env:" + $var) -Value (Join-Path $env:GITHUB_WORKSPACE "thunks-linker\link-$($cfg.thunks).cmd")
             cargo clean -p pandasys-wall --release --manifest-path wall\Cargo.toml --target $cfg.target

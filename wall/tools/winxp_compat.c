@@ -1,6 +1,10 @@
 // Windows XP compatibility shims, compiled to an .obj and placed ahead of every import
 // library by link_wrapper.py (same slot as YY-Thunks, which does not cover these).
 //
+// The implementations carry private `wall_*` names; winxp_iats_*.asm publishes the
+// import-slot data symbols (`__imp_*`) pointing at them, mirroring how YY-Thunks overrides
+// the IAT slots without colliding with the import-library thunks.
+//
 // Covers what Rust std / winit / CPUI import that XP (and for combase, even Windows 7)
 // does not ship:
 //   * kernel32: Fls* -> TLS, SetThreadStackGuarantee -> TRUE
@@ -57,30 +61,30 @@ extern LONG WINAPI RegCloseKey(HKEY);
 #pragma comment(lib, "advapi32.lib")
 
 // --- FLS -> TLS -----------------------------------------------------------
-DWORD WINAPI FlsAlloc(PFLS_CALLBACK_FUNCTION callback) {
+DWORD WINAPI wall_FlsAlloc(PFLS_CALLBACK_FUNCTION callback) {
     (void)callback;
     return TlsAlloc();
 }
 
-BOOL WINAPI FlsFree(DWORD index) {
+BOOL WINAPI wall_FlsFree(DWORD index) {
     return TlsFree(index);
 }
 
-BOOL WINAPI FlsSetValue(DWORD index, PVOID value) {
+BOOL WINAPI wall_FlsSetValue(DWORD index, PVOID value) {
     return TlsSetValue(index, value);
 }
 
-PVOID WINAPI FlsGetValue(DWORD index) {
+PVOID WINAPI wall_FlsGetValue(DWORD index) {
     return TlsGetValue(index);
 }
 
-BOOL WINAPI SetThreadStackGuarantee(DWORD *stack_size) {
+BOOL WINAPI wall_SetThreadStackGuarantee(DWORD *stack_size) {
     (void)stack_size;
     return TRUE;
 }
 
 // --- RegGetValueW ---------------------------------------------------------
-LONG WINAPI RegGetValueW(HKEY key, LPCWSTR subkey, LPCWSTR value, DWORD flags, DWORD *type,
+LONG WINAPI wall_RegGetValueW(HKEY key, LPCWSTR subkey, LPCWSTR value, DWORD flags, DWORD *type,
                          PVOID data, DWORD *cbdata) {
     (void)flags;
     HKEY opened = key;
@@ -133,14 +137,14 @@ static FARPROC resolve_ole32(const char *name) {
     return m ? GetProcAddress(m, name) : 0;
 }
 
-LPVOID WINAPI CoTaskMemAlloc(SIZE_T cb) {
+LPVOID WINAPI wall_CoTaskMemAlloc(SIZE_T cb) {
     if (!g_alloc) {
         g_alloc = (PFN_ALLOC)resolve_ole32("CoTaskMemAlloc");
     }
     return g_alloc ? g_alloc(cb) : 0;
 }
 
-void WINAPI CoTaskMemFree(LPVOID p) {
+void WINAPI wall_CoTaskMemFree(LPVOID p) {
     if (!g_free) {
         g_free = (PFN_FREE)resolve_ole32("CoTaskMemFree");
     }
@@ -149,7 +153,7 @@ void WINAPI CoTaskMemFree(LPVOID p) {
     }
 }
 
-LONG WINAPI CoCreateFreeThreadedMarshaler(PVOID outer, PVOID *marshaler) {
+LONG WINAPI wall_CoCreateFreeThreadedMarshaler(PVOID outer, PVOID *marshaler) {
     if (!g_cftm) {
         g_cftm = (PFN_CFTM)resolve_ole32("CoCreateFreeThreadedMarshaler");
     }
@@ -163,7 +167,7 @@ LONG WINAPI CoCreateFreeThreadedMarshaler(PVOID outer, PVOID *marshaler) {
 }
 
 // --- shell32: SHCreateDataObject ------------------------------------------
-LONG WINAPI SHCreateDataObject(PVOID folder, UINT cidl, const PVOID *pidl, PVOID inner,
+LONG WINAPI wall_SHCreateDataObject(PVOID folder, UINT cidl, const PVOID *pidl, PVOID inner,
                                const PVOID *riid, PVOID *out) {
     (void)folder;
     (void)cidl;
