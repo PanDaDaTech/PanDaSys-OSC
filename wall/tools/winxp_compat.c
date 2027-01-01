@@ -27,12 +27,12 @@ typedef void *HANDLE;
 typedef void *HMODULE;
 typedef void *HKEY;
 typedef void *FARPROC;
-typedef const wchar_t *LPCWSTR;
+typedef const unsigned short *LPCWSTR;
 typedef unsigned char BYTE;
 
 #define WINAPI __stdcall
 
-typedef void(WINAPI *PFLS_CALLBACK_FUNCTION)(PVOID);
+typedef void (__stdcall *PFLS_CALLBACK_FUNCTION)(PVOID);
 
 #define TRUE 1
 #define ERROR_SUCCESS 0L
