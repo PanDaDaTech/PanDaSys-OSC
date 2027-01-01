@@ -31,7 +31,8 @@ jobs:
             wall/target
             ~/.cargo/registry
             ~/.cargo/git
-          key: wall-rs-${{ runner.os }}-v1
+          # 随依赖清单/构建脚本内容更新；restore-keys 保证任一历史缓存都能兜底命中
+          key: wall-rs-${{ runner.os }}-${{ hashFiles('wall/Cargo.toml', 'wall/build.rs', 'wall/.cargo/config.toml') }}
           restore-keys: wall-rs-${{ runner.os }}-
 
       - name: Cache YY-Thunks objects
