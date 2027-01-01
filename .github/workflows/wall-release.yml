@@ -73,7 +73,7 @@ jobs:
 
             01、包含 `Wall.exe`（x86，子系统 5.01）与 `Wall64.exe`（x64，子系统 5.02），通过 YY-Thunks 与 VC-LTL 支持 Windows XP 至 Windows 11；
             02、修复 Win7 / XP 显卡驱动安装后切换分辨率重启自身导致部署背景消失的问题，改为原位跟随分辨率/DPI 变化；
-            03、内置裁剪版 Noto Sans SC 字体（SIL OFL 1.1，许可见包内 `OFL.txt` 与程序内嵌资源），统一老系统字体；
+            03、内置裁剪版 MiSans Medium 字体（小米 MiSans 字体，免费商用，许可见包内 `MiSans-NOTICE.txt`），统一老系统字体；
             04、主分支 OSC CI 构建时由 `build.ps1` 自动从本 Release 下载 `PanDaSys-Wall.zip` 并校验 SHA-256 后打包。
           files: |
             dist/PanDaSys-Wall.zip

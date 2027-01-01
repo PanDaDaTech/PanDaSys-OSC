@@ -55,43 +55,47 @@ using namespace Gdiplus;
 #endif
 
 namespace ui {
+// All spacing follows an 8px rhythm; radii follow one concentric ladder:
+// card 16 -> chip / button 10 -> pill (full round on the 40px collapsed about bar).
 const float kPadOuter = 24.0f;      // card inner padding (all four sides) & screen outer margin
-const float kGapSection = 24.0f;    // vertical gap between major sections
-const float kGapRow = 12.0f;        // row-to-row gap inside expanded info card
-const float kGapInline = 12.0f;     // icon chip <-> text column, button <-> button
+const float kGapSection = 24.0f;    // vertical gap between major blocks (CPU / RAM)
+const float kGapInline = 16.0f;     // icon chip <-> text column, about icon <-> text
 
 const float kTitleTop = 48.0f;      // heading INK top inset from screen top (DIP)
-const float kHeadingBoxH = 44.0f;   // layout box height carrying heading center
-const float kTitleSubGap = 10.0f;   // heading ink bottom -> subtitle ink top gap
+const float kHeadingBoxH = 40.0f;   // layout box height carrying heading center
+const float kTitleSubGap = 8.0f;    // heading ink bottom -> subtitle ink top gap
 const float kSubBoxH = 24.0f;       // subtitle layout box height
 const float kBlurSigma = 42.0f;     // Gaussian blur sigma in DIP (3-pass box blur)
 
-const float kBtnSize = 36.0f;
+const float kBtnSize = 40.0f;
+const float kBtnRadius = 10.0f;
+const float kBtnGap = 8.0f;         // gap between caption buttons
 
 const float kCardW = 540.0f;        // sysinfo card width
-const float kCardRadius = 14.0f;
-const float kChipSize = 36.0f;      // icon chip square (radius 9)
-const float kChipRadius = 9.0f;
+const float kCardRadius = 16.0f;
+const float kChipSize = 40.0f;      // icon chip square (radius 10)
+const float kChipRadius = 10.0f;
 const float kLabelH = 20.0f;        // label slot height (label INK centered)
-const float kLabelValueGap = 6.0f;  // label ink bottom -> value ink top gap
-const float kValueH = 22.0f;        // value slot height (value INK centered)
-const float kValueBarGap = 10.0f;   // value ink bottom -> progress bar top gap
+const float kLabelValueGap = 8.0f;  // label ink bottom -> value ink top gap
+const float kValueH = 24.0f;        // value slot height (value INK centered)
+const float kValueBarGap = 8.0f;    // value ink bottom -> progress bar top gap
 const float kBarH = 6.0f;           // progress bar thickness
 
 const float kAboutBottomMargin = 24.0f;
-const float kAboutCollapsedH = 36.0f;
+const float kAboutCollapsedH = 40.0f;
 const float kAboutExpandedW = 560.0f;
 const float kAboutPadX = 20.0f;
-const float kAboutHeadH = 36.0f;    // header stays fixed while expanding
-const float kAboutTopPad = 12.0f;
-const float kAboutRowH = 22.0f;
+const float kAboutHeadH = 40.0f;    // header stays fixed while expanding (equals collapsed height)
+const float kAboutBodyGap = 16.0f;  // header -> detail rows
+const float kAboutRowH = 24.0f;
 const float kAboutRowGap = 8.0f;
 const float kAboutBottomPad = 16.0f;
 const float kAboutIcon = 20.0f;
+const float kAboutChevron = 14.0f;
 
 const float kMiniW = 336.0f;
 const float kMiniH = 64.0f;
-const float kMiniPadX = 18.0f;
+const float kMiniPadX = 20.0f;
 const float kMiniScreenGap = 16.0f; // gap above real taskbar top
 }  // namespace ui
 
@@ -112,7 +116,7 @@ enum CopyDataAction {
     CD_ExitWall = 3,
 };
 
-const wchar_t kDefaultTitle[] = L"系统正在安装/部署/优化中，请勿操作电脑！";
+const wchar_t kDefaultTitle[] = L"系统正在安装/部署/优化中，请勿操作电脑";
 const wchar_t kDefaultStatus[] = L"正在安装系统与驱动程序，请稍候";
 
 typedef LONG(WINAPI* PFN_RtlGetVersion)(OSVERSIONINFOW*);
@@ -615,36 +619,47 @@ Color OklchToken(float L, float C, float hueDeg, BYTE alpha = 255) {
 }
 
 struct Palette {
-    Color primary;
-    Color chipBg;
-    Color chipFg;
-    Color title;
-    Color detail;
-    Color pageBg;
-    Color cardBg;
-    Color cardBgHover;
-    Color border;
-    Color borderHover;
-    Color barTrack;
-    Color micaOverlay;
+    Color primary;        // the ONE product accent (progress fills, status dot only)
+    Color primarySoft;    // accent at low alpha (status dot halo)
+    Color chipBg;         // neutral icon tile
+    Color chipFg;         // neutral icon glyph
+    Color title;          // primary text
+    Color detail;         // secondary text
+    Color pageBg;         // neutral canvas when no wallpaper is present
+    Color cardBg;         // frosted card surface
+    Color cardBgHover;    // hovered / pinned card surface
+    Color border;         // neutral hairline (<= 8% black)
+    Color borderHover;    // neutral hairline on hover
+    Color barTrack;       // neutral progress track
+    Color micaOverlay;    // uniform neutral scrim over the blurred wallpaper
+    Color danger;         // close button hover (muted red)
+    Color dangerPressed;  // close button pressed
+    Color onAccent;       // glyph on filled accent / danger surface
 };
 
 Palette MakeLightPalette() {
     Palette p;
-    const float hue = 300.0f;
-    p.primary = OklchToken(0.64f, 0.14f, hue);
-    p.chipBg = OklchToken(0.95f, 0.03f, hue);
-    p.chipFg = OklchToken(0.50f, 0.13f, hue);
-    p.title = OklchToken(0.25f, 0.02f, hue);
-    p.detail = OklchToken(0.40f, 0.02f, hue);
-    p.pageBg = OklchToken(0.95f, 0.012f, hue);
-    p.cardBg = Color(236, 255, 255, 255);
-    p.cardBgHover = Color(247, 255, 255, 255);
-    p.border = Color(22, 20, 20, 40);
-    p.borderHover = OklchToken(0.64f, 0.14f, hue, 110);
-    p.barTrack = Color(255, 234, 230, 244);
-    // ~83% opaque light scrim over blurred wallpaper: WinUI3 Mica-like surface.
-    p.micaOverlay = Color(186, 240, 242, 250);
+    // Single brand hue (matches the PanDaTech site). Kept to small accents so
+    // roughly 90% of the screen stays neutral surface + neutral text.
+    const float hue = 295.0f;
+    p.primary = OklchToken(0.56f, 0.12f, hue);
+    p.primarySoft = OklchToken(0.56f, 0.12f, hue, 44);
+    // Strictly achromatic neutrals: hierarchy comes from lightness steps, not tint.
+    p.chipBg = OklchToken(0.955f, 0.0f, hue);
+    p.chipFg = OklchToken(0.38f, 0.0f, hue);
+    p.title = OklchToken(0.22f, 0.0f, hue);
+    p.detail = OklchToken(0.50f, 0.0f, hue);
+    p.pageBg = OklchToken(0.96f, 0.0f, hue);
+    p.cardBg = Color(242, 255, 255, 255);
+    p.cardBgHover = Color(255, 255, 255, 255);
+    p.border = Color(16, 0, 0, 0);
+    p.borderHover = Color(30, 0, 0, 0);
+    p.barTrack = OklchToken(0.92f, 0.0f, hue);
+    // ~75% opaque neutral white scrim over the blurred wallpaper: light Mica look.
+    p.micaOverlay = Color(190, 250, 250, 250);
+    p.danger = Color(255, 196, 43, 28);
+    p.dangerPressed = Color(255, 170, 34, 22);
+    p.onAccent = Color(255, 255, 255, 255);
     return p;
 }
 
@@ -957,11 +972,11 @@ private:
         m_fontHeading.reset(new Font(m_fontFamily.get(), (REAL)(28.0f * m_scale), FontStyleRegular, UnitPixel));
         m_fontSub.reset(new Font(m_fontFamily.get(), (REAL)(15.0f * m_scale), FontStyleRegular, UnitPixel));
         m_fontCardLabel.reset(new Font(m_fontFamily.get(), (REAL)(13.0f * m_scale), FontStyleRegular, UnitPixel));
-        m_fontCardValue.reset(new Font(m_fontFamily.get(), (REAL)(14.0f * m_scale), FontStyleRegular, UnitPixel));
+        m_fontCardValue.reset(new Font(m_fontFamily.get(), (REAL)(15.0f * m_scale), FontStyleRegular, UnitPixel));
         m_fontCardPercent.reset(new Font(m_fontFamily.get(), (REAL)(14.0f * m_scale), FontStyleRegular, UnitPixel));
         m_fontAbout.reset(new Font(m_fontFamily.get(), (REAL)(13.0f * m_scale), FontStyleRegular, UnitPixel));
         m_fontMiniTitle.reset(new Font(m_fontFamily.get(), (REAL)(13.0f * m_scale), FontStyleRegular, UnitPixel));
-        m_fontMiniSub.reset(new Font(m_fontFamily.get(), (REAL)(11.0f * m_scale), FontStyleRegular, UnitPixel));
+        m_fontMiniSub.reset(new Font(m_fontFamily.get(), (REAL)(12.0f * m_scale), FontStyleRegular, UnitPixel));
         m_fallbackFonts.clear();
         m_inkCache.clear();
     }
@@ -1350,7 +1365,7 @@ private:
         {
             Graphics g(m_bgSurface.hdc);
             g.SetSmoothingMode(SmoothingModeAntiAlias);
-            Color scrimColor = m_clearWallpaper ? Color(150, 240, 242, 250) : m_pal.micaOverlay;
+            Color scrimColor = m_clearWallpaper ? Color(162, 250, 250, 250) : m_pal.micaOverlay;
             SolidBrush scrim(scrimColor);
             g.FillRectangle(&scrim, 0, 0, w, h);
         }
@@ -1489,7 +1504,7 @@ private:
         br.closeVisible = m_showCloseBtn;
         br.minVisible = m_showMinBtn;
         int sz = S(ui::kBtnSize);
-        int gap = S(ui::kGapInline);
+        int gap = S(ui::kBtnGap);
         int right = clientW - S(ui::kPadOuter);
         int top = S(ui::kPadOuter);
         if (br.minVisible) {
@@ -1633,45 +1648,51 @@ private:
         if (rc.right <= rc.left) return;
         float x = (float)rc.left, y = (float)rc.top;
         float w = (float)(rc.right - rc.left), h = (float)(rc.bottom - rc.top);
-        Color bg(165, 255, 255, 255);
-        Color border(28, 20, 20, 40);
-        Color iconColor = m_pal.title;
-        if (closeStyle && (hover || pressed)) {
-            bg = pressed ? Color(255, 176, 32, 32) : Color(255, 196, 43, 43);
-            border = Color(0, 0, 0, 0);
-            iconColor = Color(255, 255, 255, 255);
-        } else if (pressed) {
-            bg = Color(220, 226, 223, 236);
-        } else if (hover) {
-            bg = m_pal.cardBgHover;
-            border = m_pal.borderHover;
+        // Ghost caption button: transparent at rest, neutral wash on hover; only the
+        // close button turns muted red. No permanent tile and no outline.
+        Color bg(0, 0, 0, 0);
+        Color iconColor = m_pal.detail;
+        if (closeStyle) {
+            if (pressed) {
+                bg = m_pal.dangerPressed;
+                iconColor = m_pal.onAccent;
+            } else if (hover) {
+                bg = m_pal.danger;
+                iconColor = m_pal.onAccent;
+            }
+        } else {
+            if (pressed) {
+                bg = Color(30, 0, 0, 0);
+                iconColor = m_pal.title;
+            } else if (hover) {
+                bg = Color(18, 0, 0, 0);
+                iconColor = m_pal.title;
+            }
         }
-        GraphicsPath path;
-        BuildRoundRect(path, RectF(x, y, w, h), (REAL)S(8));
-        SolidBrush b(bg);
-        g.FillPath(&b, &path);
-        if (border.GetA() > 0) {
-            Pen p(border, 1.0f);
-            g.DrawPath(&p, &path);
+        if (bg.GetA() > 0) {
+            GraphicsPath path;
+            BuildRoundRect(path, RectF(x, y, w, h), (REAL)S(ui::kBtnRadius));
+            SolidBrush b(bg);
+            g.FillPath(&b, &path);
         }
 
+        float cx = x + w * 0.5f, cy = y + h * 0.5f;
         Pen iconPen(iconColor, std::max(1.5f, m_scale * 1.6f));
         iconPen.SetStartCap(LineCapRound);
         iconPen.SetEndCap(LineCapRound);
         if (closeStyle) {
-            float a = w * 0.34f, bOff = w * 0.66f;
-            g.DrawLine(&iconPen, x + a, y + a, x + bOff, y + bOff);
-            g.DrawLine(&iconPen, x + bOff, y + a, x + a, y + bOff);
+            float d = w * 0.14f;
+            g.DrawLine(&iconPen, cx - d, cy - d, cx + d, cy + d);
+            g.DrawLine(&iconPen, cx + d, cy - d, cx - d, cy + d);
         } else {
-            float cy = y + h * 0.52f;
-            float a = w * 0.30f, bOff = w * 0.70f;
-            g.DrawLine(&iconPen, x + a, cy, x + bOff, cy);
+            float d = w * 0.14f;
+            g.DrawLine(&iconPen, cx - d, cy, cx + d, cy);
         }
     }
 
     // Vector chip icon (ported from HSpec DrawGlyph geometry, 24-unit box).
     void DrawHwGlyph(Graphics& g, int kind, float x, float y, float sz, const Color& col) {
-        Pen pen(col, std::max(1.4f, sz / 12.0f));
+        Pen pen(col, std::max(1.5f, sz * 0.072f));
         pen.SetStartCap(LineCapRound);
         pen.SetEndCap(LineCapRound);
         REAL u = sz / 24.0f;
@@ -1679,7 +1700,7 @@ private:
             GraphicsPath p;
             BuildRoundRect(p, RectF(x + 5.f * u, y + 5.f * u, 14.f * u, 14.f * u), 2.f * u);
             g.DrawPath(&pen, &p);
-            Pen inner(col, std::max(1.2f, sz / 14.0f));
+            Pen inner(col, std::max(1.3f, sz * 0.06f));
             g.DrawRectangle(&inner, x + 9.5f * u, y + 9.5f * u, 5.f * u, 5.f * u);
             for (int i = 0; i < 3; i++) {
                 float t = x + (8.0f + i * 4.0f) * u;
@@ -1693,7 +1714,7 @@ private:
             GraphicsPath p;
             BuildRoundRect(p, RectF(x + 2.f * u, y + 7.f * u, 20.f * u, 10.f * u), 1.5f * u);
             g.DrawPath(&pen, &p);
-            Pen slot(col, std::max(1.2f, sz / 15.0f));
+            Pen slot(col, std::max(1.2f, sz * 0.055f));
             g.DrawLine(&slot, x + 8.5f * u, y + 12.f * u, x + 8.5f * u, y + 17.f * u);
             g.DrawLine(&slot, x + 14.5f * u, y + 12.f * u, x + 14.5f * u, y + 17.f * u);
             for (int i = 0; i < 5; i++) {
@@ -1716,15 +1737,18 @@ private:
         g.FillEllipse(&dot, cx - dr, cy - d * 0.30f - dr, dr * 2.f, dr * 2.f);
     }
 
-    void DrawChevron(Graphics& g, float cx, float cy, float sz, bool up, const Color& col) {
+    void DrawChevron(Graphics& g, float cx, float cy, float sz, float angleDeg, const Color& col) {
         Pen p(col, std::max(1.4f, m_scale * 1.5f));
         p.SetStartCap(LineCapRound);
         p.SetEndCap(LineCapRound);
         float h = sz * 0.24f;
-        float y1 = up ? (cy + h) : (cy - h);
-        float y2 = up ? (cy - h) : (cy + h);
-        g.DrawLine(&p, cx - sz * 0.36f, y1, cx, y2);
-        g.DrawLine(&p, cx, y2, cx + sz * 0.36f, y1);
+        // Down-pointing v at 0 deg; rotates to an up-pointing chevron as the card expands.
+        GraphicsState st = g.Save();
+        g.TranslateTransform(cx, cy);
+        g.RotateTransform(angleDeg);
+        g.DrawLine(&p, -sz * 0.36f, -h, 0.f, h);
+        g.DrawLine(&p, 0.f, h, sz * 0.36f, -h);
+        g.Restore(st);
     }
 
     void DrawProgressBar(Graphics& g, float x, float y, float w, float h, int percent) {
@@ -1780,7 +1804,7 @@ private:
                      StringAlignmentNear, m_pal.detail);
         DrawTextLine(g, pctBuf, m_fontCardPercent.get(),
                      RectF(textX, labelCenterY - S(ui::kLabelH) * 0.5f, textW, (REAL)S(ui::kLabelH)),
-                     StringAlignmentFar, m_pal.chipFg);
+                     StringAlignmentFar, m_pal.title);
 
         // Row 2: hardware model / memory capacity.
         DrawTextLine(g, FitText(g, value, m_fontCardValue.get(), textW), m_fontCardValue.get(),
@@ -1805,7 +1829,7 @@ private:
     float ComputeAboutExpandedH() const {
         int n = (int)m_aboutRows.size();
         if (n <= 0) n = 1;
-        float dip = ui::kAboutTopPad + ui::kAboutHeadH + ui::kGapRow +
+        float dip = ui::kAboutHeadH + ui::kAboutBodyGap +
                     n * ui::kAboutRowH + (n - 1) * ui::kAboutRowGap + ui::kAboutBottomPad;
         return (float)S(dip);
     }
@@ -1837,13 +1861,15 @@ private:
     void DrawAbout(Graphics& g, RECT& outCardRect) {
         RECT cr = {}, er = {};
         AboutTargetRects(cr, er);
+        const std::wstring headName = L"PanDaSys-OSC";
+        const std::wstring headVer = m_oscVer.empty() ? std::wstring() : (L" " + m_oscVer);
+        const float nameVerGap = m_oscVer.empty() ? 0.f : (float)S(8.0f);
+        float nameW = MeasureText(g, headName, m_fontAbout.get());
+        float verW = headVer.empty() ? 0.f : MeasureText(g, headVer, m_fontAbout.get());
         // Measure real collapsed width once per paint so text width stays exact.
         {
-            std::wstring collapsedText = L"PanDaSys-OSC";
-            if (!m_oscVer.empty()) collapsedText += L" " + m_oscVer;
-            float textW = MeasureText(g, collapsedText, m_fontAbout.get());
             float wantW = S(ui::kAboutPadX) * 2.0f + S(ui::kAboutIcon) + S(ui::kGapInline) +
-                          textW + S(ui::kGapInline) + S(14.0f);
+                          nameW + nameVerGap + verW + S(ui::kGapInline) + S(ui::kAboutChevron);
             m_collapsedWCachePx = wantW;
             LONG rightEdge = cr.right;
             cr.left = (LONG)std::lround((float)rightEdge - wantW);
@@ -1869,38 +1895,45 @@ private:
         BuildRoundRect(clipPath, RectF(l, tp, w, h), rad);
         g.SetClip(&clipPath);
 
-
-        SolidBrush bg(m_hoverAbout ? m_pal.cardBgHover : m_pal.cardBg);
+        bool active = m_hoverAbout || m_aboutPinned;
+        SolidBrush bg(active ? m_pal.cardBgHover : m_pal.cardBg);
         g.FillPath(&bg, &clipPath);
-        Pen borderPen(m_hoverAbout || m_aboutPinned ? m_pal.borderHover : m_pal.border, 1.0f);
+        Pen borderPen(active ? m_pal.borderHover : m_pal.border, 1.0f);
         g.DrawPath(&borderPen, &clipPath);
 
-        // Header is pinned at the exact same spot in both states (zero jitter).
-        float padX = LerpF((REAL)S(16.0f), (REAL)S(ui::kAboutPadX), t);
+        // Header geometry is identical in both states: fixed padding, fixed height.
+        float padX = (REAL)S(ui::kAboutPadX);
         float iconD = (float)S(ui::kAboutIcon);
         float headCenterY = tp + collapsedH * 0.5f;
         float iconCx = l + padX + iconD * 0.5f;
         DrawInfoGlyph(g, iconCx, headCenterY, iconD * 0.86f, m_pal.chipFg);
 
         float textX = iconCx + iconD * 0.5f + S(ui::kGapInline);
-        std::wstring headText = L"PanDaSys-OSC";
-        if (!m_oscVer.empty()) headText += L" " + m_oscVer;
-        DrawTextLine(g, headText, m_fontAbout.get(),
-                     RectF(textX, tp, std::max(0.f, (w - (textX - l)) - padX - S(20.0f)), collapsedH),
-                     StringAlignmentNear, m_pal.title);
+        float chevronW = (float)S(ui::kAboutChevron);
+        float chevronCx = r - padX - chevronW * 0.5f;
+        float availTextW = std::max(0.f, (chevronCx - chevronW * 0.5f - S(ui::kGapInline)) - textX);
+        if (!headVer.empty() && nameW + nameVerGap + verW <= availTextW + 1.f) {
+            DrawTextLine(g, headName, m_fontAbout.get(),
+                         RectF(textX, tp, nameW, collapsedH), StringAlignmentNear, m_pal.title);
+            DrawTextLine(g, headVer, m_fontAbout.get(),
+                         RectF(textX + nameW + nameVerGap, tp, verW, collapsedH), StringAlignmentNear, m_pal.detail);
+        } else {
+            DrawTextLine(g, FitText(g, headName + headVer, m_fontAbout.get(), availTextW), m_fontAbout.get(),
+                         RectF(textX, tp, availTextW, collapsedH), StringAlignmentNear, m_pal.title);
+        }
 
-        // Chevron on the right of header rotates visually (up when expanded, down when collapsed).
-        DrawChevron(g, r - padX - (float)S(7.0f), headCenterY, (REAL)S(14.0f), m_aboutProgress > 0.5f, m_pal.detail);
+        // Chevron rotates smoothly between down (collapsed) and up (expanded).
+        DrawChevron(g, chevronCx, headCenterY, chevronW, t * 180.0f, m_pal.detail);
 
-        // Detail rows fade in as the card expands; clipped to rounded card bounds.
+        // Detail rows fade + rise as the card expands; clipped to rounded card bounds.
         float alphaFactor = ClampF((m_aboutProgress - 0.30f) / 0.70f, 0.f, 1.f);
         if (alphaFactor > 0.01f) {
-            float bodyTop = tp + S(ui::kAboutTopPad) + S(ui::kAboutHeadH) + S(ui::kGapRow);
+            float rise = (1.0f - alphaFactor) * (float)S(8.0f);
+            float bodyTop = tp + S(ui::kAboutHeadH) + S(ui::kAboutBodyGap) + rise;
             float rowH = (float)S(ui::kAboutRowH);
             float rowGap = (float)S(ui::kAboutRowGap);
-            float keyW = (float)S(76.0f);
+            float keyW = (float)S(72.0f);
             float bodyPadX = (REAL)S(ui::kAboutPadX);
-            float bodyW = w - 2.0f * bodyPadX;
             for (size_t i = 0; i < m_aboutRows.size(); ++i) {
                 float ry = bodyTop + i * (rowH + rowGap);
                 if (ry + rowH > tp + h - S(ui::kAboutBottomPad) + rowGap) break;
@@ -1973,7 +2006,7 @@ private:
                 g.DrawPath(&cardBorder, &cardPath);
 
                 wchar_t memBuf[128] = {};
-                swprintf(memBuf, 128, L"%.2f GB (总) / %.2f GB (已用)", m_memTotalGB, m_memUsedGB);
+                swprintf(memBuf, 128, L"已用 %.2f / %.2f GB", m_memUsedGB, m_memTotalGB);
                 float block1Y = cardY + S(ui::kPadOuter);
                 DrawHwBlock(g, cardX, cardY, cardW, block1Y, 0, L"处理器", m_cpuName, m_cpuPercent, m_cpuValid);
                 float block2Y = block1Y + ComputeHwBlockH() + S(ui::kGapSection);
@@ -2015,8 +2048,8 @@ private:
 
             // Drop shadow baked into pixels (layered window does not need system shadow).
             GraphicsPath shP;
-            BuildRoundRect(shP, RectF(1.f, 3.f, (REAL)w - 2.f, (REAL)h - 4.f), (REAL)S(13));
-            SolidBrush shB(Color(26, 30, 20, 50));
+            BuildRoundRect(shP, RectF(1.f, 3.f, (REAL)w - 2.f, (REAL)h - 5.f), (REAL)S(15));
+            SolidBrush shB(Color(24, 0, 0, 0));
             g.FillPath(&shB, &shP);
 
             GraphicsPath card;
@@ -2027,24 +2060,28 @@ private:
             Pen border(m_hoverMiniRestore ? m_pal.borderHover : m_pal.border, 1.0f);
             g.DrawPath(&border, &card);
 
+            // Ink-centered two-line stack: title + status, vertically centered in card.
+            float cardH = (REAL)(h - inset - S(3));
+            float titleInk = GetInkHeight(m_fontMiniTitle.get());
+            float subInk = GetInkHeight(m_fontMiniSub.get());
+            float lineGap = (float)S(4);
+            float contentTop = inset + (cardH - (titleInk + lineGap + subInk)) * 0.5f;
+            float titleCy = contentTop + titleInk * 0.5f;
+
             float leftPad = (float)S(ui::kMiniPadX);
             float dotSize = (float)S(8);
-            float contentH = (REAL)(S(ui::kLabelH) + S(3) + S(20));
-            float contentTop = inset + ((REAL)(h - inset - S(3)) - contentH) * 0.5f;
-            // Line 1
-            float line1Y = contentTop;
-            float line2Y = contentTop + S(ui::kLabelH) + S(3);
-            SolidBrush halo(m_pal.chipBg);
-            g.FillEllipse(&halo, leftPad - S(3), line1Y + (S(ui::kLabelH) - dotSize) * 0.5f - S(3), dotSize + S(6), dotSize + S(6));
+            float haloSize = (float)S(14);
+            SolidBrush halo(m_pal.primarySoft);
+            g.FillEllipse(&halo, leftPad, titleCy - haloSize * 0.5f, haloSize, haloSize);
             SolidBrush dotBg(m_pal.primary);
-            g.FillEllipse(&dotBg, leftPad, line1Y + (S(ui::kLabelH) - dotSize) * 0.5f, dotSize, dotSize);
+            g.FillEllipse(&dotBg, leftPad + (haloSize - dotSize) * 0.5f, titleCy - dotSize * 0.5f, dotSize, dotSize);
 
-            float textX = leftPad + dotSize + S(ui::kGapInline);
+            float textX = leftPad + haloSize + S(ui::kGapInline);
             float textW = (float)w - textX - leftPad - S(8);
             DrawTextLine(g, L"部署进行中 · 点击恢复背景", m_fontMiniTitle.get(),
-                         RectF(textX, line1Y, textW, (REAL)S(ui::kLabelH)), StringAlignmentNear, m_pal.title);
+                         RectF(textX, contentTop, textW, titleInk), StringAlignmentNear, m_pal.title);
             DrawTextLine(g, FitText(g, m_status, m_fontMiniSub.get(), textW), m_fontMiniSub.get(),
-                         RectF(textX, line2Y, textW, (REAL)S(20)), StringAlignmentNear, m_pal.detail);
+                         RectF(textX, contentTop + titleInk + lineGap, textW, subInk), StringAlignmentNear, m_pal.detail);
         }
 
         BitmapData bd = {};
