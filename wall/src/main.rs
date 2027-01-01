@@ -16,7 +16,7 @@ mod win;
 use cpui::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use cpui::{
     Appearance, AppControl, Color, Font, FontSet, FontSpec, FontWeight, FontWeights, Frame, Options,
-    Rect, StrokeStyle, Theme, Ui, Waker, Window,
+    Rect, Theme, Ui, Waker, Window,
 };
 use motion::{Ease, EASE_TAU};
 use std::fs;
@@ -27,7 +27,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 const FONT_BYTES: &[u8] = include_bytes!("../fonts/MiSans-Medium-Subset.ttf");
 
-const DEFAULT_TITLE: &str = "系统正在安装/部署/优化中，请勿操作电脑";
+const DEFAULT_TITLE: &str = "正在部署系统，请勿操作电脑";
 const DEFAULT_STATUS: &str = "正在安装系统与驱动程序，请稍候";
 
 const TAG_BG: u32 = 1;
@@ -38,15 +38,22 @@ const TAG_BTN_CLOSE: u32 = 5;
 const TAG_BTN_MIN: u32 = 6;
 const TAG_MINI: u32 = 10;
 
+const BTN_NONE: u8 = 0;
+const BTN_CLOSE: u8 = 1;
+const BTN_MIN: u8 = 2;
+
 const MUTEX_NAME: &str = "Local\\PanDaSysOSC.Wall.Singleton.v1";
 const EVENT_SHOW: &str = "Local\\PanDaSysOSC.Wall.Show.v1";
 const EVENT_HIDE: &str = "Local\\PanDaSysOSC.Wall.Hide.v1";
 const EVENT_EXIT: &str = "Local\\PanDaSysOSC.Wall.Exit.v1";
 
 /// Design tokens in DIP (logical pixels at 100%); multiplied by `--ui-scale`.
+/// Spacing follows an 8px grid; card padding / radius are shared across every surface.
 mod dip {
     pub const PAD_OUTER: f32 = 24.0;
-    pub const GAP_INLINE: f32 = 16.0;
+    pub const MODULE_GAP: f32 = 24.0;
+    pub const ICON_GAP: f32 = 8.0;
+    pub const CHEV_GAP: f32 = 12.0;
 
     pub const TITLE_TOP: f32 = 48.0;
     pub const TITLE_SUB_GAP: f32 = 8.0;
@@ -56,22 +63,35 @@ mod dip {
 
     pub const CARD_W: f32 = 540.0;
     pub const CARD_RADIUS: f32 = 16.0;
+    pub const CARD_PAD: f32 = 24.0;
+    pub const CHIP: f32 = 40.0;
+    pub const CHIP_TEXT_GAP: f32 = 12.0;
+
+    /// Fixed height of one hardware block and of the whole system card, so layout and
+    /// painting never drift apart.
+    pub const SYS_BLOCK_H: f32 = 52.0;
+    pub const SYS_CARD_H: f32 = CARD_PAD * 2.0 + SYS_BLOCK_H * 2.0 + MODULE_GAP;
 
     pub const ABOUT_BOTTOM_MARGIN: f32 = 24.0;
     pub const ABOUT_COLLAPSED_H: f32 = 40.0;
     pub const ABOUT_EXPANDED_W: f32 = 560.0;
-    pub const ABOUT_PAD_X: f32 = 20.0;
+    pub const ABOUT_PAD_X: f32 = 24.0;
     pub const ABOUT_HEAD_H: f32 = 40.0;
     pub const ABOUT_BODY_GAP: f32 = 16.0;
     pub const ABOUT_ROW_H: f32 = 24.0;
     pub const ABOUT_ROW_GAP: f32 = 8.0;
-    pub const ABOUT_BOTTOM_PAD: f32 = 16.0;
+    pub const ABOUT_BOTTOM_PAD: f32 = 24.0;
     pub const ABOUT_ICON: f32 = 20.0;
     pub const ABOUT_CHEVRON: f32 = 14.0;
+    pub const ABOUT_KEY_W: f32 = 72.0;
+    pub const ABOUT_KEY_GAP: f32 = 12.0;
+    /// Below this side-space the about card stacks above the system card instead of squeezing.
+    pub const ABOUT_MIN_SIDE: f32 = 280.0;
 
     pub const MINI_W: f32 = 336.0;
     pub const MINI_H: f32 = 64.0;
     pub const MINI_SCREEN_GAP: f32 = 16.0;
+    pub const MINI_RADIUS: f32 = 16.0;
 }
 
 fn mini_window() -> Window {
@@ -352,9 +372,13 @@ struct WallApp {
     about_name_w: f32,
     about_ver_w: f32,
     about_measured: bool,
-    hover_btn: u8, // 1 close, 2 min
+    hover_btn: u8, // BTN_CLOSE / BTN_MIN
     down_btn: u8,
-    hover_mini: bool,
+    close_hover: Ease,
+    close_press: Ease,
+    min_hover: Ease,
+    min_press: Ease,
+    mini_hover: Ease,
 
     main_hwnd: isize,
     mini_hwnd: isize,
@@ -420,9 +444,13 @@ impl WallApp {
             about_name_w: 0.0,
             about_ver_w: 0.0,
             about_measured: false,
-            hover_btn: 0,
-            down_btn: 0,
-            hover_mini: false,
+            hover_btn: BTN_NONE,
+            down_btn: BTN_NONE,
+            close_hover: Ease::new(0.0, EASE_TAU, 0.004),
+            close_press: Ease::new(0.0, EASE_TAU, 0.004),
+            min_hover: Ease::new(0.0, EASE_TAU, 0.004),
+            min_press: Ease::new(0.0, EASE_TAU, 0.004),
+            mini_hover: Ease::new(0.0, EASE_TAU, 0.004),
             main_hwnd: 0,
             mini_hwnd: 0,
             mini_placed: None,
@@ -787,6 +815,7 @@ impl WallApp {
     fn about_rect(&self, w: f32, h: f32) -> Rect {
         let k = self.cfg.ui_scale;
         let s = |v: f32| v * k;
+        let pad = s(dip::PAD_OUTER);
         let collapsed_h = s(dip::ABOUT_COLLAPSED_H);
         let n = self.about_rows.len().max(1) as f32;
         let expanded_h = s(dip::ABOUT_HEAD_H
@@ -794,11 +823,13 @@ impl WallApp {
             + n * dip::ABOUT_ROW_H
             + (n - 1.0) * dip::ABOUT_ROW_GAP
             + dip::ABOUT_BOTTOM_PAD);
-        let card_w = s(dip::CARD_W).min(w - 2.0 * s(dip::PAD_OUTER));
-        let mut max_w = w - card_w - 3.0 * s(dip::PAD_OUTER);
-        if max_w < s(280.0) {
-            max_w = w - 2.0 * s(dip::PAD_OUTER);
-        }
+
+        // Responsive: side-by-side while there is room for the expanded card; otherwise the
+        // about card stacks above the system card so the two never overlap.
+        let sys_w = s(dip::CARD_W).min(w - 2.0 * pad).max(0.0);
+        let side = w - sys_w - 2.0 * pad - s(dip::MODULE_GAP);
+        let stacked = side < s(dip::ABOUT_MIN_SIDE);
+        let max_w = (if stacked { w - 2.0 * pad } else { side }).max(1.0);
         let expanded_w = s(dip::ABOUT_EXPANDED_W).min(max_w).max(1.0);
 
         let (name_w, ver_w) = if self.about_measured {
@@ -812,18 +843,24 @@ impl WallApp {
         let ver_gap = if self.osc_ver.is_empty() { 0.0 } else { s(8.0) };
         let collapsed_w = s(dip::ABOUT_PAD_X) * 2.0
             + s(dip::ABOUT_ICON)
-            + s(dip::GAP_INLINE)
+            + s(dip::ICON_GAP)
             + name_w
             + ver_gap
             + ver_w
-            + s(dip::GAP_INLINE)
+            + s(dip::CHEV_GAP)
             + s(dip::ABOUT_CHEVRON);
 
         let e = self.progress.clamp(0.0, 1.0);
         let cw = lerp_f(collapsed_w, expanded_w, e).max(1.0);
         let ch = lerp_f(collapsed_h, expanded_h, e).max(1.0);
-        let right = w - s(dip::PAD_OUTER);
-        let bottom = h - s(dip::ABOUT_BOTTOM_MARGIN);
+        let right = w - pad;
+        let bottom = h
+            - s(dip::ABOUT_BOTTOM_MARGIN)
+            - if stacked {
+                s(dip::SYS_CARD_H) + s(dip::MODULE_GAP)
+            } else {
+                0.0
+            };
         Rect::new(right - cw, bottom - ch, cw, ch)
     }
 
@@ -873,7 +910,7 @@ impl WallApp {
         self.ease.set_target(target);
         self.ease.step(dt);
         self.progress = self.ease.current.clamp(0.0, 1.0);
-        let animating = self.ease.running();
+        let mut animating = self.ease.running();
 
         if self.bg_needs_rebuild(w, h) {
             self.rebuild_bg(w, h);
@@ -884,11 +921,18 @@ impl WallApp {
         let head_w = (w - 2.0 * pad).max(0.0);
         let head_h = 96.0 * k;
         let sys_w = (dip::CARD_W * k).min(w - 2.0 * pad).max(0.0);
-        let sys_h = 236.0 * k;
+        let sys_h = dip::SYS_CARD_H * k;
         let about = self.about_rect(w, h);
         let btn = dip::BTN_SIZE * k;
         let btn_gap = dip::BTN_GAP * k;
         let bottom = dip::ABOUT_BOTTOM_MARGIN * k;
+        let side = w - sys_w - 2.0 * pad - dip::MODULE_GAP * k;
+        let about_bottom = bottom
+            + if side < dip::ABOUT_MIN_SIDE * k {
+                sys_h + dip::MODULE_GAP * k
+            } else {
+                0.0
+            };
 
         let bg_rev = hash2(self.bg_version, self.force_rev);
         let head_rev = self.heading_rev(w);
@@ -898,8 +942,8 @@ impl WallApp {
 
         let mut hover_about = false;
         let mut toggle_pin = false;
-        let mut hover_btn: u8 = 0;
-        let mut down_btn: u8 = 0;
+        let mut hover_btn: u8 = BTN_NONE;
+        let mut down_btn: u8 = BTN_NONE;
         let mut act_min = false;
         let mut act_close = false;
         let mut want_pointer = false;
@@ -929,7 +973,7 @@ impl WallApp {
                 .custom_area(TAG_ABOUT, about.w, about.h)
                 .absolute()
                 .right(pad)
-                .bottom(bottom)
+                .bottom(about_bottom)
                 .track_pointer()
                 .response();
             if about_resp.hovered() {
@@ -948,11 +992,11 @@ impl WallApp {
                     .top(dip::PAD_OUTER * k)
                     .response();
                 if r.hovered() {
-                    hover_btn = 2;
+                    hover_btn = BTN_MIN;
                     want_pointer = true;
                 }
                 if r.pressed() {
-                    down_btn = 2;
+                    down_btn = BTN_MIN;
                 }
                 if r.clicked() {
                     act_min = true;
@@ -966,11 +1010,11 @@ impl WallApp {
                     .top(dip::PAD_OUTER * k)
                     .response();
                 if r.hovered() {
-                    hover_btn = 1;
+                    hover_btn = BTN_CLOSE;
                     want_pointer = true;
                 }
                 if r.pressed() {
-                    down_btn = 1;
+                    down_btn = BTN_CLOSE;
                 }
                 if r.clicked() {
                     act_close = true;
@@ -981,6 +1025,17 @@ impl WallApp {
         self.hover_about = hover_about;
         self.hover_btn = hover_btn;
         self.down_btn = down_btn;
+
+        // Control hover/press fades share the same exponential curve as the about card.
+        self.close_hover.set_target(if hover_btn == BTN_CLOSE { 1.0 } else { 0.0 });
+        self.close_press.set_target(if down_btn == BTN_CLOSE { 1.0 } else { 0.0 });
+        self.min_hover.set_target(if hover_btn == BTN_MIN { 1.0 } else { 0.0 });
+        self.min_press.set_target(if down_btn == BTN_MIN { 1.0 } else { 0.0 });
+        animating |= self.close_hover.step(dt)
+            | self.close_press.step(dt)
+            | self.min_hover.step(dt)
+            | self.min_press.step(dt);
+
         if want_pointer {
             ui.set_cursor(cpui::CursorIcon::Pointer);
         }
@@ -1004,7 +1059,7 @@ impl WallApp {
         ui.request_repaint_after(Duration::from_millis(if animating { 32 } else { 110 }));
     }
 
-    fn ui_mini(&mut self, ui: &mut Ui<'_>, now: Instant, _dt: f32) {
+    fn ui_mini(&mut self, ui: &mut Ui<'_>, now: Instant, dt: f32) {
         let (w, h) = ui.window_size();
         if w <= 1.0 || h <= 1.0 {
             return;
@@ -1032,7 +1087,6 @@ impl WallApp {
             Some(r) => (r.hovered(), r.clicked()),
             None => (false, false),
         };
-        self.hover_mini = hovered;
         if hovered {
             ui.set_cursor(cpui::CursorIcon::Pointer);
         }
@@ -1040,7 +1094,12 @@ impl WallApp {
             self.pending_show = Some(true);
             self.wake();
         }
-        ui.request_repaint_after(Duration::from_millis(200));
+        self.mini_hover.set_target(if hovered { 1.0 } else { 0.0 });
+        let animating = self.mini_hover.step(dt);
+        if animating {
+            ui.request_repaint();
+        }
+        ui.request_repaint_after(Duration::from_millis(if animating { 32 } else { 200 }));
     }
 
     fn place_mini(&mut self) {
@@ -1088,28 +1147,24 @@ impl WallApp {
 
     fn paint_sys(&mut self, frame: &mut Frame<'_>, rect: Rect, k: f32) {
         let s = |v: f32| v * k;
+        let pal = self.pal;
         let clip = rect;
-        let label_ink = gfx::ink_h(frame, Font::ui(s(13.0)));
-        let value_ink = gfx::ink_h(frame, gfx::tab(s(15.0)));
-        let block_h = label_ink + s(8.0) + value_ink + s(8.0) + s(6.0);
-        let card_h = 2.0 * s(24.0) + 2.0 * block_h + s(24.0);
-        let card = Rect::new(rect.x, rect.y + rect.h - card_h, rect.w, card_h);
-        frame.rounded(card, s(16.0), self.pal.card_bg);
-        let border_rect = Rect::new(card.x + 0.5, card.y + 0.5, card.w - 1.0, card.h - 1.0);
-        frame.stroke_rounded(
-            border_rect,
-            (s(16.0) - 0.5).max(0.0),
-            StrokeStyle::new(1.0),
-            self.pal.border,
-            clip,
-        );
+        // The area rect is exactly the card (fixed token height, bottom-left anchored).
+        let card = rect;
+        gfx::surface(frame, card, s(dip::CARD_RADIUS), pal.card_bg, pal.border, clip);
 
-        let inner_x = card.x + s(24.0);
-        let inner_w = card.w - 2.0 * s(24.0);
-        let chip = s(40.0);
-        let text_x = inner_x + chip + s(16.0);
-        let text_w = inner_w - chip - s(16.0);
-        let block1 = card.y + s(24.0);
+        let pad = s(dip::CARD_PAD);
+        let inner_x = card.x + pad;
+        let inner_w = card.w - 2.0 * pad;
+        let chip = s(dip::CHIP);
+        let chip_gap = s(dip::CHIP_TEXT_GAP);
+        let geo = gfx::SysBlockLayout {
+            inner_x,
+            text_x: inner_x + chip + chip_gap,
+            text_w: inner_w - chip - chip_gap,
+            chip,
+        };
+        let metrics = gfx::HwMetrics::new(frame, k);
 
         let cpu_pct_text = if self.cpu_valid {
             format!("{}%", self.cpu_percent.clamp(0, 100))
@@ -1117,38 +1172,41 @@ impl WallApp {
             "--%".to_string()
         };
         let cpu_pct = if self.cpu_valid { self.cpu_percent } else { 0 };
+        let block1 = card.y + pad;
         gfx::draw_hw_block(
             frame,
             k,
-            &self.pal,
-            inner_x,
-            text_x,
-            text_w,
+            &pal,
+            &metrics,
+            &geo,
             block1,
-            0,
-            "处理器",
-            &self.cpu_name,
-            &cpu_pct_text,
-            cpu_pct,
+            &gfx::HwBlockText {
+                icon_kind: 0,
+                label: "处理器",
+                value: self.cpu_name.as_str(),
+                pct_text: cpu_pct_text.as_str(),
+                pct_value: cpu_pct,
+            },
             clip,
         );
 
-        let block2 = block1 + block_h + s(24.0);
+        let block2 = block1 + s(dip::SYS_BLOCK_H + dip::MODULE_GAP);
         let ram_text = format!("已用 {:.2} / {:.2} GB", self.mem_used_gb, self.mem_total_gb);
         let ram_pct_text = format!("{}%", self.mem_percent.clamp(0, 100));
         gfx::draw_hw_block(
             frame,
             k,
-            &self.pal,
-            inner_x,
-            text_x,
-            text_w,
+            &pal,
+            &metrics,
+            &geo,
             block2,
-            1,
-            "内存",
-            &ram_text,
-            &ram_pct_text,
-            self.mem_percent,
+            &gfx::HwBlockText {
+                icon_kind: 1,
+                label: "内存",
+                value: ram_text.as_str(),
+                pct_text: ram_pct_text.as_str(),
+                pct_value: self.mem_percent,
+            },
             clip,
         );
     }
@@ -1163,39 +1221,29 @@ impl WallApp {
         let rad = lerp_f(collapsed_h * 0.5, s(dip::CARD_RADIUS), p);
         let active = self.hover_about || self.pinned;
         let bg = if active { pal.card_bg_hover } else { pal.card_bg };
-        let border = if active { pal.border_hover } else { pal.border };
-        frame.rounded(rect, rad, bg);
-        frame.stroke_rounded(
-            Rect::new(l + 0.5, tp + 0.5, w - 1.0, h - 1.0),
-            (rad - 0.5).max(0.0),
-            StrokeStyle::new(1.0),
-            border,
-            rect,
-        );
+        gfx::surface(frame, rect, rad, bg, pal.border, rect);
 
         let clip = rect;
+        let stroke_w = gfx::icon_stroke(k);
         let pad_x = s(dip::ABOUT_PAD_X);
         let icon_d = s(dip::ABOUT_ICON);
         let head_cy = tp + collapsed_h * 0.5;
         let icon_cx = l + pad_x + icon_d * 0.5;
-        gfx::draw_info_glyph(frame, icon_cx, head_cy, icon_d * 0.86, pal.chip_fg, clip);
+        gfx::draw_info_glyph(frame, icon_cx, head_cy, icon_d, stroke_w, pal.chip_fg, clip);
 
-        let text_x = icon_cx + icon_d * 0.5 + s(dip::GAP_INLINE);
+        let text_x = icon_cx + icon_d * 0.5 + s(dip::ICON_GAP);
         let chev_w = s(dip::ABOUT_CHEVRON);
         let chev_cx = r - pad_x - chev_w * 0.5;
-        let avail = ((chev_cx - chev_w * 0.5 - s(dip::GAP_INLINE)) - text_x).max(0.0);
-        let f_about = Font::ui(s(13.0));
+        let avail = ((chev_cx - chev_w * 0.5 - s(dip::CHEV_GAP)) - text_x).max(0.0);
+        let f_name = Font::ui(s(13.0));
+        let f_ver = gfx::tab(s(13.0));
         let name = "PanDaSys-OSC";
-        let ver = if self.osc_ver.is_empty() {
-            String::new()
-        } else {
-            self.osc_ver.clone()
-        };
-        let name_w = gfx::measure(frame, f_about, name);
+        let ver: &str = self.osc_ver.as_str();
+        let name_w = gfx::measure(frame, f_name, name);
         let ver_w = if ver.is_empty() {
             0.0
         } else {
-            gfx::measure(frame, f_about, &ver)
+            gfx::measure(frame, f_ver, ver)
         };
         self.about_name_w = name_w;
         self.about_ver_w = ver_w;
@@ -1203,13 +1251,13 @@ impl WallApp {
 
         let gap_v = if ver.is_empty() { 0.0 } else { s(8.0) };
         if !ver.is_empty() && name_w + gap_v + ver_w <= avail + 1.0 {
-            gfx::text_ink_center(frame, f_about, head_cy, text_x, name, pal.title, clip);
+            gfx::text_ink_center(frame, f_name, head_cy, text_x, name, pal.title, clip);
             gfx::text_ink_center(
                 frame,
-                f_about,
+                f_ver,
                 head_cy,
                 text_x + name_w + gap_v,
-                &ver,
+                ver,
                 pal.detail,
                 clip,
             );
@@ -1219,8 +1267,8 @@ impl WallApp {
             } else {
                 format!("{} {}", name, ver)
             };
-            let fitted = gfx::fit_text(frame, f_about, &combined, avail);
-            gfx::text_ink_center(frame, f_about, head_cy, text_x, &fitted, pal.title, clip);
+            let fitted = gfx::fit_text(frame, f_name, &combined, avail);
+            gfx::text_ink_center(frame, f_name, head_cy, text_x, &fitted, pal.title, clip);
         }
 
         gfx::draw_chevron(
@@ -1229,7 +1277,7 @@ impl WallApp {
             head_cy,
             chev_w,
             p * 180.0,
-            (1.5 * k).max(1.4),
+            stroke_w,
             pal.detail,
             clip,
         );
@@ -1240,8 +1288,10 @@ impl WallApp {
             let body_top = tp + s(dip::ABOUT_HEAD_H) + s(dip::ABOUT_BODY_GAP) + rise;
             let row_h = s(dip::ABOUT_ROW_H);
             let row_gap = s(dip::ABOUT_ROW_GAP);
-            let key_w = s(72.0);
+            let key_w = s(dip::ABOUT_KEY_W);
             let body_pad = s(dip::ABOUT_PAD_X);
+            let f_key = gfx::tab(s(12.0));
+            let f_val = gfx::tab(s(13.0));
             let key_col = gfx::with_alpha(pal.detail, alpha);
             let val_col = gfx::with_alpha(pal.title, alpha);
             for (i, (key, value)) in self.about_rows.iter().enumerate() {
@@ -1250,11 +1300,11 @@ impl WallApp {
                     break;
                 }
                 let cy = ry + row_h * 0.5;
-                gfx::text_ink_center(frame, f_about, cy, l + body_pad, key, key_col, clip);
-                let vx = l + body_pad + key_w + s(dip::GAP_INLINE);
+                gfx::text_ink_center(frame, f_key, cy, l + body_pad, key, key_col, clip);
+                let vx = l + body_pad + key_w + s(dip::ABOUT_KEY_GAP);
                 let vw = (w - body_pad - (vx - l)).max(0.0);
-                let fitted = gfx::fit_text(frame, f_about, value, vw);
-                gfx::text_ink_center(frame, f_about, cy, vx, &fitted, val_col, clip);
+                let fitted = gfx::fit_text(frame, f_val, value, vw);
+                gfx::text_ink_center(frame, f_val, cy, vx, &fitted, val_col, clip);
             }
         }
     }
@@ -1262,6 +1312,7 @@ impl WallApp {
     fn paint_mini(&mut self, frame: &mut Frame<'_>, rect: Rect, k: f32) {
         let s = |v: f32| v * k;
         let pal = self.pal;
+        let hover = self.mini_hover.current.clamp(0.0, 1.0);
         let (ox, oy, w, h) = (rect.x, rect.y, rect.w, rect.h);
         let inset = s(2.0);
         let card = Rect::new(
@@ -1279,23 +1330,12 @@ impl WallApp {
                 r: 0.0,
                 g: 0.0,
                 b: 0.0,
-                a: 0.094,
+                a: lerp_f(0.085, 0.12, hover),
             },
             None,
         );
-        frame.rounded(card, s(14.0), pal.card_bg_hover);
-        let border = if self.hover_mini {
-            pal.border_hover
-        } else {
-            pal.border
-        };
-        frame.stroke_rounded(
-            Rect::new(card.x + 0.5, card.y + 0.5, card.w - 1.0, card.h - 1.0),
-            (s(14.0) - 0.5).max(0.0),
-            StrokeStyle::new(1.0),
-            border,
-            rect,
-        );
+        let bg = gfx::mix(pal.card_bg, pal.card_bg_hover, hover);
+        gfx::surface(frame, card, s(dip::MINI_RADIUS), bg, pal.border, rect);
 
         let clip = rect;
         let f_title = Font::ui(s(13.0));
@@ -1305,7 +1345,8 @@ impl WallApp {
         let line_gap = s(4.0);
         let content_top = card.y + (card.h - (title_ink + line_gap + sub_ink)) * 0.5;
         let title_cy = content_top + title_ink * 0.5;
-        let left_pad = ox + s(20.0);
+        let pad = s(dip::CARD_PAD);
+        let left_pad = card.x + pad;
         let dot = s(8.0);
         let halo = s(14.0);
         frame.rounded(
@@ -1323,8 +1364,8 @@ impl WallApp {
             dot * 0.5,
             pal.primary,
         );
-        let text_x = left_pad + halo + s(16.0);
-        let text_w = (ox + w - text_x - s(20.0) - s(8.0)).max(0.0);
+        let text_x = left_pad + halo + s(dip::CHEV_GAP);
+        let text_w = (card.x + card.w - pad - text_x).max(0.0);
         let title = "部署进行中 · 点击恢复背景";
         gfx::text_ink_center(frame, f_title, title_cy, text_x, title, pal.title, clip);
         let sub_cy = content_top + title_ink + line_gap + sub_ink * 0.5;
@@ -1391,9 +1432,9 @@ impl cpui::App for WallApp {
                 frame,
                 rect,
                 k,
-                self.hover_btn == 2,
-                self.down_btn == 2,
-                false,
+                self.min_hover.current,
+                self.min_press.current,
+                gfx::ButtonKind::Minimize,
                 &self.pal,
                 rect,
             ),
@@ -1401,9 +1442,9 @@ impl cpui::App for WallApp {
                 frame,
                 rect,
                 k,
-                self.hover_btn == 1,
-                self.down_btn == 1,
-                true,
+                self.close_hover.current,
+                self.close_press.current,
+                gfx::ButtonKind::Close,
                 &self.pal,
                 rect,
             ),

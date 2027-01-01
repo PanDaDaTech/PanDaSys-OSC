@@ -48,6 +48,16 @@ pub fn with_alpha(color: Color, factor: f32) -> Color {
     }
 }
 
+pub fn mix(a: Color, b: Color, t: f32) -> Color {
+    let t = t.clamp(0.0, 1.0);
+    Color {
+        r: a.r + (b.r - a.r) * t,
+        g: a.g + (b.g - a.g) * t,
+        b: a.b + (b.b - a.b) * t,
+        a: a.a + (b.a - a.a) * t,
+    }
+}
+
 pub fn rgb8(color: Color) -> (u8, u8, u8) {
     (
         (color.r * 255.0).round().clamp(0.0, 255.0) as u8,
@@ -68,15 +78,21 @@ pub struct Palette {
     pub card_bg: Color,
     pub card_bg_hover: Color,
     pub border: Color,
-    pub border_hover: Color,
     pub bar_track: Color,
     pub danger: Color,
     pub danger_pressed: Color,
     pub on_accent: Color,
+    pub control_hover: Color,
+    pub control_pressed: Color,
 }
 
 pub const ACCENT_HUE: f32 = 295.0;
 pub const BLUR_SIGMA: f32 = 42.0;
+
+/// de-ai-ui: one optical line width for every vector glyph (DIP, scales with `ui_scale`).
+pub fn icon_stroke(k: f32) -> f32 {
+    (1.5 * k).max(1.5)
+}
 
 pub fn palette() -> Palette {
     let hue = ACCENT_HUE;
@@ -101,32 +117,30 @@ pub fn palette() -> Palette {
             a: 242.0 / 255.0,
         },
         card_bg_hover: white,
+        // de-ai-ui hairline: single very weak neutral line (14/255 ≈ 5.5%), no hover thickening.
         border: Color {
             r: 0.0,
             g: 0.0,
             b: 0.0,
-            a: 16.0 / 255.0,
+            a: 14.0 / 255.0,
         },
-        border_hover: Color {
+        bar_track: oklch(0.92, 0.0, hue),
+        // Low-saturation rose instead of a loud danger red; only seen while hovering close.
+        danger: oklch(0.56, 0.13, 25.0),
+        danger_pressed: oklch(0.48, 0.12, 25.0),
+        on_accent: white,
+        control_hover: Color {
             r: 0.0,
             g: 0.0,
             b: 0.0,
-            a: 30.0 / 255.0,
+            a: 14.0 / 255.0,
         },
-        bar_track: oklch(0.92, 0.0, hue),
-        danger: Color {
-            r: 196.0 / 255.0,
-            g: 43.0 / 255.0,
-            b: 28.0 / 255.0,
-            a: 1.0,
+        control_pressed: Color {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 28.0 / 255.0,
         },
-        danger_pressed: Color {
-            r: 170.0 / 255.0,
-            g: 34.0 / 255.0,
-            b: 22.0 / 255.0,
-            a: 1.0,
-        },
-        on_accent: white,
     }
 }
 
@@ -233,8 +247,22 @@ pub fn fit_text(frame: &mut Frame, font: Font, text: &str, max_w: f32) -> String
 }
 
 // ---------------------------------------------------------------------------
-// Simple vector primitives
+// Surfaces & simple vector primitives
 // ---------------------------------------------------------------------------
+
+/// Card / pill surface: rounded fill plus an inset 0.5 px hairline when `border` is visible.
+pub fn surface(frame: &mut Frame, rect: Rect, radius: f32, bg: Color, border: Color, clip: Rect) {
+    frame.rounded(rect, radius, bg);
+    if border.a > 0.0 && rect.w > 1.0 && rect.h > 1.0 {
+        frame.stroke_rounded(
+            Rect::new(rect.x + 0.5, rect.y + 0.5, rect.w - 1.0, rect.h - 1.0),
+            (radius - 0.5).max(0.0),
+            StrokeStyle::new(1.0),
+            border,
+            clip,
+        );
+    }
+}
 
 /// Round-capped line segment drawn as a convex quad plus two end dots.
 pub fn line_seg(frame: &mut Frame, a: (f32, f32), b: (f32, f32), width: f32, color: Color, clip: Rect) {
@@ -261,13 +289,12 @@ fn stroke(width: f32) -> StrokeStyle<'static> {
     StrokeStyle::new(width)
 }
 
-pub fn draw_cpu_glyph(frame: &mut Frame, x: f32, y: f32, sz: f32, col: Color, clip: Rect) {
+pub fn draw_cpu_glyph(frame: &mut Frame, x: f32, y: f32, sz: f32, w: f32, col: Color, clip: Rect) {
     let u = sz / 24.0;
-    let w = (sz * 0.072).max(1.5);
     let outer = Rect::new(x + 5.0 * u, y + 5.0 * u, 14.0 * u, 14.0 * u);
     frame.stroke_rounded(outer, 2.0 * u, stroke(w), col, clip);
     let inner = Rect::new(x + 9.5 * u, y + 9.5 * u, 5.0 * u, 5.0 * u);
-    frame.stroke_rounded(inner, 0.0, stroke((sz * 0.06).max(1.3)), col, clip);
+    frame.stroke_rounded(inner, 0.0, stroke(w), col, clip);
     for i in 0..3 {
         let t = x + (8.0 + i as f32 * 4.0) * u;
         line_seg(frame, (t, y + 2.0 * u), (t, y + 5.0 * u), w, col, clip);
@@ -278,26 +305,23 @@ pub fn draw_cpu_glyph(frame: &mut Frame, x: f32, y: f32, sz: f32, col: Color, cl
     }
 }
 
-pub fn draw_ram_glyph(frame: &mut Frame, x: f32, y: f32, sz: f32, col: Color, clip: Rect) {
+pub fn draw_ram_glyph(frame: &mut Frame, x: f32, y: f32, sz: f32, w: f32, col: Color, clip: Rect) {
     let u = sz / 24.0;
-    let w = (sz * 0.072).max(1.5);
     let outer = Rect::new(x + 2.0 * u, y + 7.0 * u, 20.0 * u, 10.0 * u);
     frame.stroke_rounded(outer, 1.5 * u, stroke(w), col, clip);
-    let sw = (sz * 0.055).max(1.2);
-    line_seg(frame, (x + 8.5 * u, y + 12.0 * u), (x + 8.5 * u, y + 17.0 * u), sw, col, clip);
-    line_seg(frame, (x + 14.5 * u, y + 12.0 * u), (x + 14.5 * u, y + 17.0 * u), sw, col, clip);
+    line_seg(frame, (x + 8.5 * u, y + 12.0 * u), (x + 8.5 * u, y + 17.0 * u), w, col, clip);
+    line_seg(frame, (x + 14.5 * u, y + 12.0 * u), (x + 14.5 * u, y + 17.0 * u), w, col, clip);
     for i in 0..5 {
         let t = x + (4.0 + i as f32 * 4.0) * u;
-        line_seg(frame, (t, y + 17.0 * u), (t, y + 19.0 * u), sw, col, clip);
+        line_seg(frame, (t, y + 17.0 * u), (t, y + 19.0 * u), w, col, clip);
     }
 }
 
-pub fn draw_info_glyph(frame: &mut Frame, cx: f32, cy: f32, d: f32, col: Color, clip: Rect) {
+pub fn draw_info_glyph(frame: &mut Frame, cx: f32, cy: f32, d: f32, w: f32, col: Color, clip: Rect) {
     let ring = Rect::new(cx - d * 0.5, cy - d * 0.5, d, d);
-    frame.stroke_rounded(ring, d * 0.5, stroke((d * 0.09).max(1.4)), col, clip);
-    let w = (d * 0.11).max(1.6);
+    frame.stroke_rounded(ring, d * 0.5, stroke(w), col, clip);
     line_seg(frame, (cx, cy - d * 0.08), (cx, cy + d * 0.28), w, col, clip);
-    let dr = (d * 0.075).max(1.2);
+    let dr = (w * 0.85).max(1.1);
     frame.rounded(Rect::new(cx - dr, cy - d * 0.30 - dr, dr * 2.0, dr * 2.0), dr, col);
 }
 
@@ -334,62 +358,125 @@ pub fn draw_progress(frame: &mut Frame, x: f32, y: f32, w: f32, h: f32, percent:
     let _ = clip;
 }
 
+/// Fonts + ink metrics for the CPU / memory blocks, measured once per frame so both
+/// blocks (and the layout) share the same typography.
+pub struct HwMetrics {
+    pub f_label: Font,
+    pub f_value: Font,
+    pub f_pct: Font,
+    pub label_ink: f32,
+    pub value_ink: f32,
+}
+
+impl HwMetrics {
+    pub fn new(frame: &mut Frame, k: f32) -> Self {
+        let f_label = Font::ui(13.0 * k);
+        let f_value = tab(15.0 * k);
+        let f_pct = tab(14.0 * k);
+        let label_ink = ink_h(frame, f_label);
+        let value_ink = ink_h(frame, f_value);
+        Self {
+            f_label,
+            f_value,
+            f_pct,
+            label_ink,
+            value_ink,
+        }
+    }
+}
+
+/// Horizontal geometry shared by both hardware blocks.
+#[derive(Clone, Copy)]
+pub struct SysBlockLayout {
+    pub inner_x: f32,
+    pub text_x: f32,
+    pub text_w: f32,
+    pub chip: f32,
+}
+
+pub struct HwBlockText<'a> {
+    pub icon_kind: u8,
+    pub label: &'a str,
+    pub value: &'a str,
+    pub pct_text: &'a str,
+    pub pct_value: i32,
+}
+
 pub fn draw_hw_block(
     frame: &mut Frame,
     k: f32,
     pal: &Palette,
-    inner_x: f32,
-    text_x: f32,
-    text_w: f32,
+    m: &HwMetrics,
+    geo: &SysBlockLayout,
     block_y: f32,
-    icon_kind: u8,
-    label: &str,
-    value: &str,
-    pct_text: &str,
-    pct_value: i32,
+    content: &HwBlockText<'_>,
     clip: Rect,
 ) {
     let s = |v: f32| v * k;
-    let f_label = Font::ui(s(13.0));
-    let f_value = tab(s(15.0));
-    let f_pct = tab(s(14.0));
-    let label_ink = ink_h(frame, f_label);
-    let value_ink = ink_h(frame, f_value);
-    let label_cy = block_y + label_ink * 0.5;
-    let val_top = block_y + label_ink + s(8.0);
-    let val_cy = val_top + value_ink * 0.5;
-    let group_bottom = val_top + value_ink;
+    let label_cy = block_y + m.label_ink * 0.5;
+    let val_top = block_y + m.label_ink + s(8.0);
+    let val_cy = val_top + m.value_ink * 0.5;
+    let group_bottom = val_top + m.value_ink;
 
-    let chip = s(40.0);
+    let chip = geo.chip;
     let chip_y = (block_y + group_bottom - chip) * 0.5;
-    frame.rounded(Rect::new(inner_x, chip_y, chip, chip), s(10.0), pal.chip_bg);
-    let icon_sz = chip * 22.0 / 36.0;
-    let gx = inner_x + (chip - icon_sz) * 0.5;
+    frame.rounded(
+        Rect::new(geo.inner_x, chip_y, chip, chip),
+        s(10.0),
+        pal.chip_bg,
+    );
+    let icon_sz = chip * 0.6;
+    let gx = geo.inner_x + (chip - icon_sz) * 0.5;
     let gy = chip_y + (chip - icon_sz) * 0.5;
-    if icon_kind == 0 {
-        draw_cpu_glyph(frame, gx, gy, icon_sz, pal.chip_fg, clip);
+    let stroke = icon_stroke(k);
+    if content.icon_kind == 0 {
+        draw_cpu_glyph(frame, gx, gy, icon_sz, stroke, pal.chip_fg, clip);
     } else {
-        draw_ram_glyph(frame, gx, gy, icon_sz, pal.chip_fg, clip);
+        draw_ram_glyph(frame, gx, gy, icon_sz, stroke, pal.chip_fg, clip);
     }
 
-    text_ink_center(frame, f_label, label_cy, text_x, label, pal.detail, clip);
-    let pw = measure(frame, f_pct, pct_text);
-    text_ink_center(frame, f_pct, label_cy, text_x + text_w - pw, pct_text, pal.title, clip);
+    text_ink_center(frame, m.f_label, label_cy, geo.text_x, content.label, pal.detail, clip);
+    let pw = measure(frame, m.f_pct, content.pct_text);
+    text_ink_center(
+        frame,
+        m.f_pct,
+        label_cy,
+        geo.text_x + geo.text_w - pw,
+        content.pct_text,
+        pal.title,
+        clip,
+    );
 
-    let fitted = fit_text(frame, f_value, value, text_w);
-    text_ink_center(frame, f_value, val_cy, text_x, &fitted, pal.title, clip);
+    let fitted = fit_text(frame, m.f_value, content.value, geo.text_w);
+    text_ink_center(frame, m.f_value, val_cy, geo.text_x, &fitted, pal.title, clip);
 
     let bar_y = group_bottom + s(8.0);
-    draw_progress(frame, text_x, bar_y, text_w, s(6.0), pct_value, pal, clip);
+    draw_progress(
+        frame,
+        geo.text_x,
+        bar_y,
+        geo.text_w,
+        s(6.0),
+        content.pct_value,
+        pal,
+        clip,
+    );
+}
+
+/// Window control button style (de-ai-ui: one weak neutral hover, muted rose for close).
+#[derive(Clone, Copy)]
+pub enum ButtonKind {
+    Close,
+    Minimize,
 }
 
 pub fn draw_window_button(
     frame: &mut Frame,
     rect: Rect,
     k: f32,
-    hover: bool,
-    pressed: bool,
-    close_style: bool,
+    hover: f32,
+    pressed: f32,
+    kind: ButtonKind,
     pal: &Palette,
     clip: Rect,
 ) {
@@ -403,44 +490,35 @@ pub fn draw_window_button(
         b: 0.0,
         a: 0.0,
     };
-    let mut bg = clear;
-    let mut icon = pal.detail;
-    if close_style {
-        if pressed {
-            bg = pal.danger_pressed;
-            icon = pal.on_accent;
-        } else if hover {
-            bg = pal.danger;
-            icon = pal.on_accent;
+    let hv = hover.clamp(0.0, 1.0);
+    let pr = pressed.clamp(0.0, 1.0);
+    let (bg, icon) = match kind {
+        ButtonKind::Close => {
+            let hovered = mix(clear, pal.danger, hv);
+            (
+                mix(hovered, pal.danger_pressed, pr),
+                mix(pal.detail, pal.on_accent, hv),
+            )
         }
-    } else if pressed {
-        bg = Color {
-            r: 0.0,
-            g: 0.0,
-            b: 0.0,
-            a: 30.0 / 255.0,
-        };
-        icon = pal.title;
-    } else if hover {
-        bg = Color {
-            r: 0.0,
-            g: 0.0,
-            b: 0.0,
-            a: 18.0 / 255.0,
-        };
-        icon = pal.title;
-    }
-    if bg.a > 0.0 {
+        ButtonKind::Minimize => (
+            mix(mix(clear, pal.control_hover, hv), pal.control_pressed, pr),
+            mix(pal.detail, pal.title, hv),
+        ),
+    };
+    if bg.a > 0.002 {
         frame.rounded(rect, 10.0 * k, bg);
     }
     let cx = x + w * 0.5;
     let cy = y + h * 0.5;
     let d = w * 0.14;
-    let width = (1.6 * k).max(1.5);
-    if close_style {
-        line_seg(frame, (cx - d, cy - d), (cx + d, cy + d), width, icon, clip);
-        line_seg(frame, (cx + d, cy - d), (cx - d, cy + d), width, icon, clip);
-    } else {
-        line_seg(frame, (cx - d, cy), (cx + d, cy), width, icon, clip);
+    let width = icon_stroke(k);
+    match kind {
+        ButtonKind::Close => {
+            line_seg(frame, (cx - d, cy - d), (cx + d, cy + d), width, icon, clip);
+            line_seg(frame, (cx + d, cy - d), (cx - d, cy + d), width, icon, clip);
+        }
+        ButtonKind::Minimize => {
+            line_seg(frame, (cx - d, cy), (cx + d, cy), width, icon, clip);
+        }
     }
 }
