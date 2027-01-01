@@ -12,39 +12,120 @@ permissions:
 jobs:
   build-wall:
     runs-on: windows-latest
+    env:
+      WALL_LINK_ARGV_LOG: ${{ github.workspace }}\link-args-last.txt
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
 
-      - name: Cache YY-Thunks & VC-LTL
+      - name: Install Rust toolchain (x64 + x86)
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+          targets: x86_64-pc-windows-msvc, i686-pc-windows-msvc
+
+      - name: Cache Rust build
         uses: actions/cache@v4
         with:
-          path: .deps
-          key: wall-toolchain-yy1.2.3-ltl5.3.1-v1
+          path: |
+            wall/target
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: wall-rs-${{ runner.os }}-v1
+          restore-keys: wall-rs-${{ runner.os }}-
 
-      - name: Build Wall (x86 & x64) and audit PE imports
+      - name: Cache YY-Thunks objects
+        uses: actions/cache@v4
+        id: yy-thunks-cache
+        with:
+          path: yy-thunks
+          key: yy-thunks-v1.2.3-${{ runner.os }}
+
+      - name: Fetch YY-Thunks objects
+        if: steps.yy-thunks-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $dir = Join-Path $env:GITHUB_WORKSPACE "yy-thunks"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $zip = Join-Path $dir "YY-Thunks-Objs.zip"
+          $url = "https://github.com/Chuyu-Team/YY-Thunks/releases/download/v1.2.3/YY-Thunks-Objs.zip"
+          & curl.exe -fL --retry 3 --retry-delay 5 -o $zip $url
+          if ($LASTEXITCODE -ne 0) { throw "downloading YY-Thunks-Objs.zip failed with exit $LASTEXITCODE" }
+          Expand-Archive -Path $zip -DestinationPath $dir -Force
+          foreach ($arch in @("x86", "x64")) {
+            $obj = Join-Path $dir "objs\$arch\YY_Thunks_for_WinXP.obj"
+            if (-not (Test-Path $obj)) { throw "YY-Thunks archive did not produce $obj" }
+          }
+
+      - name: Prepare YY-Thunks linker wrapper
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (-not (Test-Path $vswhere)) { $vswhere = Join-Path $env:ProgramFiles "Microsoft Visual Studio\Installer\vswhere.exe" }
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vsPath) { throw "Visual Studio installation with VC++ tools not found via vswhere" }
+          $msvcRoot = Join-Path $vsPath "VC\Tools\MSVC"
+          $msvcVer = Get-ChildItem $msvcRoot | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1 -ExpandProperty Name
+          $py = Join-Path $env:GITHUB_WORKSPACE "wall\tools\link_wrapper.py"
+          $cmdDir = Join-Path $env:GITHUB_WORKSPACE "thunks-linker"
+          New-Item -ItemType Directory -Force -Path $cmdDir | Out-Null
+          foreach ($arch in @("x86", "x64")) {
+            $linkExe = Join-Path $msvcRoot "$msvcVer\bin\Hostx64\$arch\link.exe"
+            if (-not (Test-Path $linkExe)) { throw "link.exe not found at $linkExe" }
+            $cmdFile = Join-Path $cmdDir "link-$arch.cmd"
+            $lines = @('@echo off', ('python "{0}" "{1}" %*' -f $py, $linkExe))
+            Set-Content -Path $cmdFile -Value $lines -Encoding ascii
+            Write-Host "linker wrapper ready: $linkExe -> $cmdFile"
+          }
+
+      - name: Build Wall (x64 & x86) with YY-Thunks
         shell: pwsh
         run: |
           $ver = '1.0.0.0'
           if ($env:GITHUB_REF_NAME -match '^wall-v(\d+\.\d+\.\d+)(?:\.(\d+))?$') {
-              if ($Matches[4]) { $ver = $Matches[1] + '.' + $Matches[4] } else { $ver = $Matches[1] + '.0' }
+              if ($Matches[2]) { $ver = $Matches[1] + '.' + $Matches[2] } else { $ver = $Matches[1] + '.0' }
           }
           Write-Host "Wall build version: $ver"
-          & .\wall\build_wall.ps1 -Version $ver
+          $env:WALL_VERSION = $ver
+          $configs = @(
+            @{ target = 'x86_64-pc-windows-msvc'; arch = 'x64'; thunks = 'x64'; sub = '5.2' },
+            @{ target = 'i686-pc-windows-msvc';   arch = 'x86'; thunks = 'x86'; sub = '5.1' }
+          )
+          foreach ($cfg in $configs) {
+            $env:YY_THUNKS_OBJ = Join-Path $env:GITHUB_WORKSPACE "yy-thunks\objs\$($cfg.thunks)\YY_Thunks_for_WinXP.obj"
+            if (-not (Test-Path $env:YY_THUNKS_OBJ)) { throw "missing $env:YY_THUNKS_OBJ" }
+            $var = "CARGO_TARGET_" + ($cfg.target.ToUpper() -replace '-', '_') + "_LINKER"
+            Set-Item -Path ("Env:" + $var) -Value (Join-Path $env:GITHUB_WORKSPACE "thunks-linker\link-$($cfg.thunks).cmd")
+            cargo clean -p pandasys-wall --release --manifest-path wall\Cargo.toml --target $cfg.target
+            Write-Host "=== Building $($cfg.target) ==="
+            cargo build --release --manifest-path wall\Cargo.toml --target $cfg.target
+            if ($LASTEXITCODE -ne 0) { throw "cargo build failed for $($cfg.target)" }
+            $exe = "wall\target\$($cfg.target)\release\Wall.exe"
+            if (-not (Test-Path $exe)) { throw "$exe was not produced" }
+            python wall\tools\stamp_pe.py $exe --subsystem $cfg.sub --machine $cfg.arch
+            if ($LASTEXITCODE -ne 0) { throw "PE stamp failed for $($cfg.arch)" }
+            python wall\tools\check_pe.py $exe --expect-machine $cfg.arch
+            if ($LASTEXITCODE -ne 0) { throw "PE compatibility audit failed for $($cfg.arch)" }
+          }
+          if (Test-Path "link-args-last.txt") {
+            Write-Host "=== link.exe argv (first 4 arguments) ==="
+            Get-Content "link-args-last.txt" | Select-Object -First 4
+          }
 
       - name: Package PanDaSys-Wall.zip and SHA256
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist\pkg | Out-Null
-          Copy-Item -Path wall\build\x86\Wall.exe -Destination dist\pkg\Wall.exe -Force
-          Copy-Item -Path wall\build\x64\Wall64.exe -Destination dist\pkg\Wall64.exe -Force
+          Copy-Item -Path wall\target\x86_64-pc-windows-msvc\release\Wall.exe -Destination dist\pkg\Wall64.exe -Force
+          Copy-Item -Path wall\target\i686-pc-windows-msvc\release\Wall.exe -Destination dist\pkg\Wall.exe -Force
           Copy-Item -Path wall\fonts\MiSans-NOTICE.txt -Destination dist\pkg\MiSans-NOTICE.txt -Force
           Compress-Archive -Path dist\pkg\* -DestinationPath dist\PanDaSys-Wall.zip -Force
           $hash = (Get-FileHash -Path dist\PanDaSys-Wall.zip -Algorithm SHA256).Hash.ToLowerInvariant()
           $shaFile = Join-Path (Get-Location) 'dist\PanDaSys-Wall.zip.sha256'
           [System.IO.File]::WriteAllText($shaFile, $hash)
-          Copy-Item -Path wall\dist\Wall_x86.exe -Destination dist\Wall_x86.exe -Force
-          Copy-Item -Path wall\dist\Wall64.exe -Destination dist\Wall64.exe -Force
+          Copy-Item -Path dist\pkg\Wall.exe -Destination dist\Wall_x86.exe -Force
+          Copy-Item -Path dist\pkg\Wall64.exe -Destination dist\Wall64.exe -Force
           Write-Host "SHA256: $hash"
 
       - name: Upload Artifact
@@ -69,10 +150,10 @@ jobs:
           generate_release_notes: false
           token: ${{ secrets.GITHUB_TOKEN }}
           body: |
-            PanDaSys-OSC 原生部署背景组件（替代原 `Wall.wcs` 的 C++ 实现，独立组件包）。
+            PanDaSys-OSC 原生部署背景组件（Rust + CPUI 软件渲染重写，替代原 `Wall.wcs` 与 C++/GDI+ 实现，独立组件包）。
 
-            01、包含 `Wall.exe`（x86，子系统 5.01）与 `Wall64.exe`（x64，子系统 5.02），通过 YY-Thunks 与 VC-LTL 支持 Windows XP 至 Windows 11；
-            02、修复 Win7 / XP 显卡驱动安装后切换分辨率重启自身导致部署背景消失的问题，改为原位跟随分辨率/DPI 变化；
+            01、包含 `Wall.exe`（x86，子系统 5.01）与 `Wall64.exe`（x64，子系统 5.02），通过 YY-Thunks 支持 Windows XP 至 Windows 11；
+            02、界面改由 CPUI 在 CPU 上按区域脏矩形绘制，卡片展开动画改用墙钟指数缓动（参考 PanDaPE-Maker），修复旧版整屏重绘导致的动画卡顿，并原位跟随分辨率/DPI 变化；
             03、内置裁剪版 MiSans Medium 字体（小米 MiSans 字体，免费商用，许可见包内 `MiSans-NOTICE.txt`），统一老系统字体；
             04、主分支 OSC CI 构建时由 `build.ps1` 自动从本 Release 下载 `PanDaSys-Wall.zip` 并校验 SHA-256 后打包。
           files: |

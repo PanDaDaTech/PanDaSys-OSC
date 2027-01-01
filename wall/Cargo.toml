@@ -1,0 +1,26 @@
+[package]
+name = "pandasys-wall"
+description = "PanDaSys deployment background (Rust + CPUI, CPU rendered)"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.89"
+license = "MIT"
+publish = false
+build = "build.rs"
+
+[[bin]]
+name = "Wall"
+path = "src/main.rs"
+
+[dependencies]
+# CPUI renders on the CPU through cpui-render (GDI/UpdateLayeredWindow on Windows),
+# which keeps the background free of any GPU / DirectX requirement so YY-Thunks can
+# carry it down to Windows XP / 7 / 8.x. Only the JPEG decoder is enabled for BG.jpg.
+cpui = { version = "=0.4.3", default-features = false, features = ["jpeg"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 8
+panic = "abort"
+strip = "symbols"
